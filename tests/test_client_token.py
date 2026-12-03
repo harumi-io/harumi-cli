@@ -236,7 +236,7 @@ def test_a_stored_api_url_cannot_redirect_a_token_to_another_host(home):
     server.client().get_profile()
 
     assert server.requests[0].url.host != "stored.example"
-    assert server.requests[0].url.host == "api.harumi.io"
+    assert server.requests[0].url.host == "api-gcp.harumi.io"
 
 
 def test_a_stored_organization_is_not_attached_to_a_token(home):
@@ -289,7 +289,7 @@ def test_a_stored_platform_url_is_not_read_either(home):
 
     client = Server().client()
 
-    assert client.config.platform_url == "https://app.harumi.io"
+    assert client.config.platform_url == "https://app-gcp.harumi.io"
 
 
 def test_the_platform_url_variable_still_applies_to_a_token_client(home, monkeypatch):

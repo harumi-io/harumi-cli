@@ -46,7 +46,7 @@ def _transport(*, refresh_status: int, api_status: int = 401) -> httpx.MockTrans
 
 
 def _client(transport: httpx.MockTransport) -> Client:
-    return Client(api_url="https://api.harumi.io/api", transport=transport)
+    return Client(api_url="https://api-gcp.harumi.io/api", transport=transport)
 
 
 # -- the messages themselves --------------------------------------------------
@@ -213,7 +213,7 @@ def api(monkeypatch):
 
     def make_client(api_url=None, git_url=None, org_id=None):
         return Client(
-            api_url="https://api.harumi.io/api",
+            api_url="https://api-gcp.harumi.io/api",
             git_url=git_url,
             org_id=org_id,
             transport=holder["transport"],

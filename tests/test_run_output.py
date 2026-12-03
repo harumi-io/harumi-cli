@@ -65,7 +65,7 @@ def backend(monkeypatch):
         monkeypatch.setattr(
             cli,
             "_get_client",
-            lambda *a, **k: Client(api_url="https://api.harumi.io/api", transport=httpx.MockTransport(holder["b"].handler)),
+            lambda *a, **k: Client(api_url="https://api-gcp.harumi.io/api", transport=httpx.MockTransport(holder["b"].handler)),
         )
         return holder["b"]
 
@@ -328,7 +328,7 @@ def test_a_failed_token_refresh_is_never_blamed_on_the_project(monkeypatch, refr
         cli,
         "_get_client",
         lambda *a, **k: Client(
-            api_url="https://api.harumi.io/api",
+            api_url="https://api-gcp.harumi.io/api",
             transport=httpx.MockTransport(lambda r: httpx.Response(401, json={"detail": "expired"})),
         ),
     )
@@ -446,14 +446,14 @@ def flaky(monkeypatch):
         monkeypatch.setattr(
             cli,
             "_get_client",
-            lambda *a, **k: Client(api_url="https://api.harumi.io/api", transport=httpx.MockTransport(holder["b"].handler)),
+            lambda *a, **k: Client(api_url="https://api-gcp.harumi.io/api", transport=httpx.MockTransport(holder["b"].handler)),
         )
         return holder["b"]
 
     return make
 
 
-DOWN = httpx.ConnectError("[Errno 61] Connection refused", request=httpx.Request("GET", "https://api.harumi.io/api/x"))
+DOWN = httpx.ConnectError("[Errno 61] Connection refused", request=httpx.Request("GET", "https://api-gcp.harumi.io/api/x"))
 DONE = [{"status": "queued"}, {"status": "completed", "exit_code": 0, "output_url": "s3://x"}]
 
 
@@ -519,12 +519,12 @@ def test_an_error_that_retrying_cannot_fix_ends_the_watch_at_once(flaky):
 
 def test_a_request_to_start_a_run_that_timed_out_says_to_look_before_running_again(backend, monkeypatch):
     backend([{"status": "queued"}])
-    boom = httpx.ReadTimeout("timed out", request=httpx.Request("POST", "https://api.harumi.io/api/projects/proj-bound/execute"))
+    boom = httpx.ReadTimeout("timed out", request=httpx.Request("POST", "https://api-gcp.harumi.io/api/projects/proj-bound/execute"))
 
     def handler(request):
         raise boom
 
-    monkeypatch.setattr(cli, "_get_client", lambda *a, **k: Client(api_url="https://api.harumi.io/api", transport=httpx.MockTransport(handler)))
+    monkeypatch.setattr(cli, "_get_client", lambda *a, **k: Client(api_url="https://api-gcp.harumi.io/api", transport=httpx.MockTransport(handler)))
 
     out = " ".join(_run().output.split())
 
@@ -537,7 +537,7 @@ def test_a_refused_connection_when_starting_a_run_cannot_have_queued_one(backend
     def handler(request):
         raise httpx.ConnectError("[Errno 61] Connection refused", request=request)
 
-    monkeypatch.setattr(cli, "_get_client", lambda *a, **k: Client(api_url="https://api.harumi.io/api", transport=httpx.MockTransport(handler)))
+    monkeypatch.setattr(cli, "_get_client", lambda *a, **k: Client(api_url="https://api-gcp.harumi.io/api", transport=httpx.MockTransport(handler)))
 
     assert "may have" not in " ".join(_run().output.split())
 

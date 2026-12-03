@@ -22,8 +22,8 @@ try:  # click 8.1 mixes stderr into the output unless told not to; 8.2 removed t
 except TypeError:
     runner = CliRunner()
 
-REQ = httpx.Request("GET", "https://api.harumi.io/api/users/profile")
-POST = httpx.Request("POST", "https://api.harumi.io/api/users/organizations")
+REQ = httpx.Request("GET", "https://api-gcp.harumi.io/api/users/profile")
+POST = httpx.Request("POST", "https://api-gcp.harumi.io/api/users/organizations")
 
 
 @pytest.fixture(autouse=True)
@@ -44,7 +44,7 @@ def reply(monkeypatch):
             raise r
         return r
 
-    monkeypatch.setattr(cli, "_get_client", lambda *a, **k: Client(api_url="https://api.harumi.io/api", transport=httpx.MockTransport(handler)))
+    monkeypatch.setattr(cli, "_get_client", lambda *a, **k: Client(api_url="https://api-gcp.harumi.io/api", transport=httpx.MockTransport(handler)))
 
     def go(response, *cmd):
         box["r"] = response
@@ -96,12 +96,12 @@ def test_an_unrecognised_connection_failure_still_shows_what_it_said(reply):
 def test_when_the_platform_could_be_down_the_status_page_is_offered(reply, error):
     out = said(reply(error))
 
-    assert "https://status.harumi.io" in out and "harumi status" in out
+    assert "https://status-gcp.harumi.io" in out and "harumi status" in out
 
 
 @pytest.mark.parametrize("error", [DNS, TLS])
 def test_when_it_is_your_network_the_status_page_is_not_blamed(reply, error):
-    assert "status.harumi.io" not in said(reply(error))
+    assert "status-gcp.harumi.io" not in said(reply(error))
 
 
 def test_a_name_that_will_not_resolve_points_at_the_connection(reply):
@@ -114,20 +114,11 @@ def test_a_certificate_failure_says_how_to_trust_a_company_proxy(reply):
     assert "SSL_CERT_FILE" in out and "company" in out.lower()
 
 
-@pytest.mark.parametrize("error", [REFUSED, DNS, CONNECT_TIMEOUT])
-def test_staging_users_are_asked_about_the_vpn(reply, monkeypatch, error):
-    monkeypatch.setenv("HARUMI_ENV", "staging")
-    monkeypatch.setattr("harumi.config._ACTIVE_ENV", None)
-    config.save_credentials(access_token="a", refresh_token="r", email="ana@example.com")
-
-    assert "VPN" in said(reply(error))
-
-
 @pytest.mark.parametrize("error", [REFUSED, DNS, TLS, CONNECT_TIMEOUT, READ_TIMEOUT, DROPPED])
-def test_production_users_never_hear_about_the_vpn_or_an_environment(reply, error):
+def test_production_users_never_hear_about_iap_or_an_environment(reply, error):
     out = said(reply(error)).lower()
 
-    assert "vpn" not in out and "production" not in out and "staging" not in out
+    assert "iap" not in out and "production" not in out and "staging" not in out
 
 
 # -- a request that changes something and then loses the connection ------------------------------------------
@@ -172,8 +163,8 @@ def test_a_web_page_is_described_not_pasted(reply, code, body):
 
 
 def test_a_gateway_page_still_offers_the_status_page_but_a_firewall_page_does_not(reply):
-    assert "status.harumi.io" in said(reply(html(502, BAD_GATEWAY)))
-    assert "status.harumi.io" not in said(reply(html(403, FIREWALL)))
+    assert "status-gcp.harumi.io" in said(reply(html(502, BAD_GATEWAY)))
+    assert "status-gcp.harumi.io" not in said(reply(html(403, FIREWALL)))
 
 
 def test_a_plain_text_error_is_kept_but_never_runs_on(reply):
@@ -324,7 +315,7 @@ def test_a_gateway_page_is_not_said_to_have_been_returned_by_harumi_api(reply):
     out = said(reply(html(502, BAD_GATEWAY)))
 
     assert "harumi-api returned" not in out and out.count("502") == 1  # the status once, not twice
-    assert "status.harumi.io" in out
+    assert "status-gcp.harumi.io" in out
 
 
 def test_a_firewall_page_is_not_said_to_have_been_returned_by_harumi_api_either(reply):

@@ -68,7 +68,7 @@ class Api:
 def api(monkeypatch):
     a = Api()
     monkeypatch.setattr(
-        cli, "_get_client", lambda *x, **k: Client(api_url="https://api.harumi.io/api", transport=httpx.MockTransport(a.handler))
+        cli, "_get_client", lambda *x, **k: Client(api_url="https://api-gcp.harumi.io/api", transport=httpx.MockTransport(a.handler))
     )
     return a
 
@@ -368,7 +368,7 @@ def test_removing_yourself_points_at_the_command_that_exists(api, no_terminal, m
         return original(request)
 
     monkeypatch.setattr(
-        cli, "_get_client", lambda *x, **k: Client(api_url="https://api.harumi.io/api", transport=httpx.MockTransport(handler))
+        cli, "_get_client", lambda *x, **k: Client(api_url="https://api-gcp.harumi.io/api", transport=httpx.MockTransport(handler))
     )
     api.fail = (403, {"detail": "You cannot remove yourself. Use leave organization instead."})
 
@@ -389,7 +389,7 @@ def test_other_refusals_to_remove_a_member_get_no_leave_advice(api, no_terminal,
         return original(request)
 
     monkeypatch.setattr(
-        cli, "_get_client", lambda *x, **k: Client(api_url="https://api.harumi.io/api", transport=httpx.MockTransport(handler))
+        cli, "_get_client", lambda *x, **k: Client(api_url="https://api-gcp.harumi.io/api", transport=httpx.MockTransport(handler))
     )
     api.fail = (403, {"detail": "Only an admin can remove members."})
 

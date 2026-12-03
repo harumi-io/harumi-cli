@@ -68,7 +68,7 @@ class Api:
 def api(monkeypatch):
     a = Api()
     monkeypatch.setattr(
-        cli, "_get_client", lambda *x, **k: Client(api_url="https://api.harumi.io/api", transport=httpx.MockTransport(a.handler))
+        cli, "_get_client", lambda *x, **k: Client(api_url="https://api-gcp.harumi.io/api", transport=httpx.MockTransport(a.handler))
     )
     return a
 
@@ -299,7 +299,7 @@ def test_rm_now_points_at_the_command_instead_of_the_web_app(monkeypatch):
         return httpx.Response(200, json={"id": "p1", "name": "Demo", "notebook_ids": [], "deleted_at": iso()})
 
     monkeypatch.setattr(
-        cli, "_get_client", lambda *x, **k: Client(api_url="https://api.harumi.io/api", transport=httpx.MockTransport(handler))
+        cli, "_get_client", lambda *x, **k: Client(api_url="https://api-gcp.harumi.io/api", transport=httpx.MockTransport(handler))
     )
     monkeypatch.setattr(interactive, "is_interactive", lambda *a, **k: False)
 

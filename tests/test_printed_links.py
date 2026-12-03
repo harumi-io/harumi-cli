@@ -26,8 +26,8 @@ def home(tmp_path, monkeypatch):
 
 
 def test_the_built_in_hosts_are_the_working_web_app():
-    assert ENVIRONMENTS["production"].platform_url == "https://app.harumi.io"
-    assert ENVIRONMENTS["staging"].platform_url == "https://app.dev.harumi.io"
+    assert ENVIRONMENTS["production"].platform_url == "https://app-gcp.harumi.io"
+    assert ENVIRONMENTS["staging"].platform_url == "https://app-gcp.dev.harumi.io"
 
 
 def test_no_platform_subdomain_is_left_anywhere_in_the_source():
@@ -44,7 +44,7 @@ def test_no_platform_subdomain_is_left_anywhere_in_the_source():
 
 
 @pytest.mark.parametrize(
-    ("env", "host"), [("production", "https://app.harumi.io"), ("staging", "https://app.dev.harumi.io")]
+    ("env", "host"), [("production", "https://app-gcp.harumi.io"), ("staging", "https://app-gcp.dev.harumi.io")]
 )
 def test_every_link_the_cli_builds_starts_with_the_active_hosts_app(monkeypatch, env, host):
     monkeypatch.setenv("HARUMI_ENV", env)

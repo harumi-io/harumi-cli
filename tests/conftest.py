@@ -20,6 +20,15 @@ os.environ["TERM"] = "dumb"
 os.environ.setdefault("COLUMNS", "200")
 
 
+@pytest.fixture(autouse=True)
+def no_gcloud(monkeypatch):
+    """Staging is behind IAP, so any call to it asks gcloud for a token. No test may run the real gcloud."""
+    from harumi import iap
+
+    monkeypatch.setattr(iap, "_mint", lambda host: f"iap-token-for-{host}")
+    monkeypatch.setattr(iap, "_cache", {})
+
+
 # The environment a command reads its endpoints from. A test that forgets to clear one
 # talks to whatever the developer's shell points at.
 HARUMI_ENV_VARS = ("HARUMI_ENV", "HARUMI_API_URL", "HARUMI_GIT_URL", "HARUMI_ORG")

@@ -16,7 +16,7 @@ from urllib.parse import quote
 
 import httpx
 
-from harumi import auth
+from harumi import auth, iap
 from harumi.config import Config, environment_scope
 from harumi.errors import (
     ApiError,
@@ -152,12 +152,12 @@ class ApiClient:
             headers = {"Authorization": f"Bearer {self._token.reveal()}"}
             if self.config.org_id:
                 headers["X-Organization"] = self.config.org_id
-            return headers, None  # no refresh token: a 401 is final
+            return {**headers, **iap.headers(self.config.api_url)}, None  # no refresh token: a 401 is final
         token, refresh = auth.signing_session(self.config, transport=self.transport)
         headers = {"Authorization": f"Bearer {token}"}
         if self.config.org_id:
             headers["X-Organization"] = self.config.org_id
-        return headers, refresh
+        return {**headers, **iap.headers(self.config.api_url)}, refresh
 
     def _headers(self) -> dict[str, str]:
         return self._signed()[0]
@@ -200,6 +200,7 @@ class ApiClient:
                 method, url, json=json, params=params, headers=headers, **kwargs
             )
 
+        iap.raise_if_refused(url, response)
         if response.status_code == 401 and not _retried:
             if sent_with:
                 auth.renew_session(self.config, sent_with, transport=self.transport)
@@ -251,6 +252,7 @@ class ApiClient:
                 response = stack.enter_context(
                     client.stream(method, url, json=json, params=params, headers=headers)
                 )
+            iap.raise_if_refused(url, response)
             if response.status_code == 401:
                 # The 401 was entered on the same stack as the retry, so without
                 # this its connection stayed open for the whole download.
@@ -264,6 +266,7 @@ class ApiClient:
                     response = stack.enter_context(
                         client.stream(method, url, json=json, params=params, headers=headers)
                     )
+            iap.raise_if_refused(url, response)
             if response.status_code == 401:
                 raise NotAuthenticatedError(expired=True, environment=self.config.environment)
             _raise_for_status(response, streamed=True)

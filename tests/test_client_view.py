@@ -19,7 +19,7 @@ from harumi.models import LoggedUser
 runner = CliRunner()
 
 # Words a client has no use for. ("environment variables" is real, about secrets.)
-STAFF_ONLY = re.compile(r"\bstaging\b|\bstaff\b|\bVPN\b|\bHARUMI_ENV\b|active environment|per environment|\benv:", re.I)
+STAFF_ONLY = re.compile(r"\bstaging\b|\bstaff\b|\bIAP\b|\bHARUMI_ENV\b|active environment|per environment|\benv:", re.I)
 
 
 @pytest.fixture(autouse=True)
@@ -73,7 +73,7 @@ def test_logging_in_to_production_never_says_production(monkeypatch):
 
     assert result.exit_code == 0, result.output
     assert "Logged in as ana@example.com." in " ".join(result.output.split())
-    assert not re.search(r"production|staging|Environment:|VPN", result.output), result.output
+    assert not re.search(r"production|staging|Environment:|IAP", result.output), result.output
 
 
 def test_logging_in_again_never_says_production(monkeypatch):
@@ -110,7 +110,7 @@ def test_staging_is_named_so_a_staff_member_knows_where_they_are(monkeypatch):
     result = runner.invoke(cli.app, ["login", "--email", "andre@harumi.io"], input="123456\n")
 
     out = " ".join(result.output.split())
-    assert "Environment: staging" in out and "VPN" in out
+    assert "Environment: staging" in out and "IAP" in out
     assert "Logged in as andre@harumi.io on staging." in out
 
 

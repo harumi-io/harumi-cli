@@ -64,7 +64,7 @@ def server(monkeypatch):
         return httpx.Response(404, json={"detail": f"unrouted {request.method} {path}"})
 
     transport = httpx.MockTransport(handler)
-    monkeypatch.setattr(cli, "_get_client", lambda api_url=None, git_url=None, org=None: Client(api_url="https://api.harumi.io/api", transport=transport))
+    monkeypatch.setattr(cli, "_get_client", lambda api_url=None, git_url=None, org=None: Client(api_url="https://api-gcp.harumi.io/api", transport=transport))
     return state
 
 

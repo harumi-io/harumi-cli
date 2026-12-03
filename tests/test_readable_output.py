@@ -88,7 +88,7 @@ class Api:
 @pytest.fixture
 def api(monkeypatch):
     a = Api()
-    monkeypatch.setattr(cli, "_get_client", lambda *x, **k: Client(api_url="https://api.harumi.io/api", transport=httpx.MockTransport(a.handler)))
+    monkeypatch.setattr(cli, "_get_client", lambda *x, **k: Client(api_url="https://api-gcp.harumi.io/api", transport=httpx.MockTransport(a.handler)))
     monkeypatch.setattr(cli, "_resolve_project", lambda p, *a, **k: p or PID)
     return a
 

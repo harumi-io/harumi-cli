@@ -7,13 +7,13 @@ description: Guide for using the `harumi` CLI to run local optimization/solver c
 
 Drives the `harumi` CLI (source: `harumi-cli`, package `harumi`). Every run is git-ref based: code lives in a per-project Harumi Git (Gitea) repo. The CLI auto-manages a scratch branch so users can iterate without manually committing.
 
-The CLI targets one of two environments (see [Config & environments](#config--environments)): `production` (default) and `staging` (internal, VPN-only, `git.dev.harumi.io`). Each has its own Supabase, so each has its own login. The git-first `run` flow currently only works on `staging` — production Gitea (`git.harumi.io`) is not live yet, so on production only the non-git commands (`projects`/`datasources`/`secrets`/`org`/`profile`) work.
+The CLI targets one of two environments (see [Config & environments](#config--environments)): `production` (default) and `staging` (internal, behind Google IAP, `git-gcp.dev.harumi.io`). Each has its own Supabase, so each has its own login. The git-first `run` flow currently only works on `staging` — production Gitea (`git-gcp.harumi.io`) is not live yet, so on production only the non-git commands (`projects`/`datasources`/`secrets`/`org`/`profile`) work.
 
 For the full flag-by-flag reference and troubleshooting table, see [references/commands.md](references/commands.md).
 
-## VPN requirement
+## Google IAP requirement (staging)
 
-The staging endpoints (`api.dev.harumi.io`, `git.dev.harumi.io`) are internal ALBs — anything on the `staging` environment (login, `harumi new`/`import`/`clone`/`link`, git push, runs) only works over VPN. On `staging` a failed connection already asks "Is the VPN connected?" (production users are never asked); surface that to the user if they aren't on VPN.
+The staging endpoints (`api-gcp.dev.harumi.io`, `git-gcp.dev.harumi.io`) are behind Google IAP. Anything on the `staging` environment (login, `harumi new`/`import`/`clone`/`link`, git push, runs, `status`) needs `gcloud auth login` and a personal IAP service account (`harumi-iap-<you>`, from harumi-infra-gcp); the CLI mints a token per host with `gcloud` and sends it as `Proxy-Authorization`. If IAP refuses the request the CLI says "Google IAP refused the request"; if `gcloud` is missing or signed out it says so. Surface that to the user. Production users never need `gcloud`.
 
 ## Preflight
 
@@ -281,14 +281,14 @@ There are two built-in environments, selectable in the CLI:
 
 | Env | API | Gitea | Access |
 |---|---|---|---|
-| `production` (default) | `https://api.harumi.io/api` | `https://git.harumi.io` | public |
-| `staging` | `https://api.dev.harumi.io/api` | `https://git.dev.harumi.io` | internal, VPN-only |
+| `production` (default) | `https://api-gcp.harumi.io/api` | `https://git-gcp.harumi.io` | public |
+| `staging` | `https://api-gcp.dev.harumi.io/api` | `https://git-gcp.dev.harumi.io` | internal, behind Google IAP |
 
 Auth flows through harumi-api (`/users/otp`, `/users/refresh`), and each environment has its own Supabase — so **each environment has its own stored session**. You must `harumi login` once per environment; switching does not log you out of the other.
 
 Harumi staff (`@harumi.io`) choose the environment inside `harumi login`, right after typing their email; the choice is remembered. To switch, run `harumi login` again and pick the other one (no new code is sent if that environment already has a session for the same email). For a single command, or whenever there is no terminal (agents, scripts), use `harumi --env staging run` or `HARUMI_ENV=staging`. There is no `harumi env` command.
 
-Staging is **internal-only**: the real gate is needing a staging Supabase account and the VPN.
+Staging is **internal-only**: the real gate is needing a staging Supabase account and Google IAP access (`gcloud auth login` plus a personal IAP service account).
 
 Environment selection precedence: `--env` > `HARUMI_ENV` > the choice made at `harumi login` > `production`.
 

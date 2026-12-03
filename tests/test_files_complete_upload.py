@@ -80,7 +80,7 @@ def api(monkeypatch):
     def make(**kw) -> Api:
         a = Api(**kw)
         monkeypatch.setattr(
-            cli, "_get_client", lambda *x, **k: Client(api_url="https://api.harumi.io/api", transport=httpx.MockTransport(a.handler))
+            cli, "_get_client", lambda *x, **k: Client(api_url="https://api-gcp.harumi.io/api", transport=httpx.MockTransport(a.handler))
         )
         return a
 
@@ -342,7 +342,7 @@ def silent_server(monkeypatch):
             return a.handler(request)
 
         monkeypatch.setattr(
-            cli, "_get_client", lambda *x, **k: Client(api_url="https://api.harumi.io/api", transport=httpx.MockTransport(handler))
+            cli, "_get_client", lambda *x, **k: Client(api_url="https://api-gcp.harumi.io/api", transport=httpx.MockTransport(handler))
         )
         return a
 
@@ -391,7 +391,7 @@ def test_a_listing_that_fails_does_not_turn_a_good_upload_into_an_error(monkeypa
         return a.handler(request)
 
     monkeypatch.setattr(
-        cli, "_get_client", lambda *x, **k: Client(api_url="https://api.harumi.io/api", transport=httpx.MockTransport(handler))
+        cli, "_get_client", lambda *x, **k: Client(api_url="https://api-gcp.harumi.io/api", transport=httpx.MockTransport(handler))
     )
 
     result = put(csv, "inputs/data.csv")
@@ -467,7 +467,7 @@ def test_a_listing_that_is_not_what_we_expect_does_not_fail_a_good_upload(monkey
         return a.handler(request)
 
     monkeypatch.setattr(
-        cli, "_get_client", lambda *x, **k: Client(api_url="https://api.harumi.io/api", transport=httpx.MockTransport(handler))
+        cli, "_get_client", lambda *x, **k: Client(api_url="https://api-gcp.harumi.io/api", transport=httpx.MockTransport(handler))
     )
 
     result = put(csv, "inputs/data.csv")

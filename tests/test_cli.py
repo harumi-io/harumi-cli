@@ -298,7 +298,7 @@ def api(monkeypatch) -> FakeApi:
         # self-hosted stack and silently drop the hint the tests below assert on. The
         # MockTransport routes on the path only, so nothing leaves the process.
         return Client(
-            api_url="https://api.harumi.io/api",
+            api_url="https://api-gcp.harumi.io/api",
             git_url=git_url,
             org_id=org,
             transport=transport,
@@ -487,7 +487,7 @@ def test_a_5xx_points_at_the_status_page(api, bound_dir):
     result = runner.invoke(cli.app, ["run", "--branch", "main"])
 
     assert result.exit_code == 1
-    assert "https://status.harumi.io" in result.output
+    assert "https://status-gcp.harumi.io" in result.output
     assert "harumi status" in result.output
 
 
@@ -497,7 +497,7 @@ def test_a_4xx_does_not_point_at_the_status_page(api, bound_dir):
     result = runner.invoke(cli.app, ["run", "--branch", "main"])
 
     assert result.exit_code == 1
-    assert "status.harumi.io" not in result.output
+    assert "status-gcp.harumi.io" not in result.output
 
 
 def test_a_connection_failure_is_an_error_message_not_a_traceback(monkeypatch, bound_dir):
@@ -509,7 +509,7 @@ def test_a_connection_failure_is_an_error_message_not_a_traceback(monkeypatch, b
         "_get_client",
         # Stock host so the status hint is shown; see the `api` fixture.
         lambda api_url=None, git_url=None, org=None: Client(
-            api_url="https://api.harumi.io/api", transport=httpx.MockTransport(refuse)
+            api_url="https://api-gcp.harumi.io/api", transport=httpx.MockTransport(refuse)
         ),
     )
 
@@ -517,7 +517,7 @@ def test_a_connection_failure_is_an_error_message_not_a_traceback(monkeypatch, b
 
     assert result.exit_code == 1
     assert "Couldn't connect to Harumi" in result.output
-    assert "https://status.harumi.io" in result.output
+    assert "https://status-gcp.harumi.io" in result.output
     assert not isinstance(result.exception, httpx.HTTPError)
 
 
@@ -544,7 +544,7 @@ def test_status_lists_services_and_exits_zero_when_all_are_up(monkeypatch):
     result = runner.invoke(cli.app, ["status"])
 
     assert result.exit_code == 0
-    assert seen == ["https://status.harumi.io/api/v1/endpoints/statuses"]
+    assert seen == ["https://status-gcp.harumi.io/api/v1/endpoints/statuses"]
     assert "API" in result.output and "Database" in result.output
     assert "down" not in result.output
 
@@ -609,15 +609,15 @@ def test_server_text_cannot_break_the_error_printer(error):
 def test_a_failed_s3_transfer_does_not_blame_the_harumi_platform():
     """`ApiError(0, ...)` is also used for presigned S3 upload/download failures, which say
     nothing about whether Harumi itself is up."""
-    assert "status.harumi.io" not in cli._format_api_error(ApiError(0, "Upload failed: S3 timed out"))
-    assert "status.harumi.io" in cli._format_api_error(ApiUnreachableError("Could not reach harumi-api: x"))
+    assert "status-gcp.harumi.io" not in cli._format_api_error(ApiError(0, "Upload failed: S3 timed out"))
+    assert "status-gcp.harumi.io" in cli._format_api_error(ApiUnreachableError("Could not reach harumi-api: x"))
 
 
 def test_no_status_hint_when_the_api_url_is_overridden(monkeypatch):
     """The stock status page says nothing about a self-hosted or local stack."""
     err = ApiUnreachableError("Could not reach harumi-api: x")
     monkeypatch.setenv("HARUMI_API_URL", "http://localhost:8000/api")
-    assert "status.harumi.io" not in cli._format_api_error(err)
+    assert "status-gcp.harumi.io" not in cli._format_api_error(err)
     assert "harumi status" not in cli._format_api_error(err)
 
 
@@ -634,19 +634,19 @@ def test_no_status_hint_when_the_api_url_came_from_the_flag():
     from harumi.config import Config
 
     Config.load(api_url="http://localhost:8000/api")
-    assert "status.harumi.io" not in cli._format_api_error(ApiUnreachableError("Could not reach harumi-api: x"))
+    assert "status-gcp.harumi.io" not in cli._format_api_error(ApiUnreachableError("Could not reach harumi-api: x"))
 
 
 def test_a_stock_api_url_passed_as_the_flag_still_gets_the_hint():
     from harumi.config import Config
 
-    Config.load(api_url="https://api.harumi.io/api/")
-    assert "status.harumi.io" in cli._format_api_error(ApiUnreachableError("Could not reach harumi-api: x"))
+    Config.load(api_url="https://api-gcp.harumi.io/api/")
+    assert "status-gcp.harumi.io" in cli._format_api_error(ApiUnreachableError("Could not reach harumi-api: x"))
 
 
 def test_a_stock_api_url_passed_explicitly_still_gets_the_hint(monkeypatch):
-    monkeypatch.setenv("HARUMI_API_URL", "https://api.harumi.io/api/")
-    assert "status.harumi.io" in cli._format_api_error(ApiUnreachableError("Could not reach harumi-api: x"))
+    monkeypatch.setenv("HARUMI_API_URL", "https://api-gcp.harumi.io/api/")
+    assert "status-gcp.harumi.io" in cli._format_api_error(ApiUnreachableError("Could not reach harumi-api: x"))
 
 
 def test_a_non_string_status_or_api_url_in_config_json_does_not_crash_the_error_path(tmp_path):
@@ -660,14 +660,14 @@ def test_a_non_string_status_or_api_url_in_config_json_does_not_crash_the_error_
     path.write_text(json.dumps({"status_url": 5, "api_url": ["x"], "platform_url": 7, "git_url": {}, "org_id": 3}))
 
     err = ApiUnreachableError("Could not reach harumi-api: x")
-    assert "status.harumi.io" in cli._format_api_error(err)
+    assert "status-gcp.harumi.io" in cli._format_api_error(err)
     # Config.load and the platform URL read the same file and must not crash either.
     from harumi.config import Config, active_platform_url
 
     config = Config.load()
-    assert config.api_url == "https://api.harumi.io/api"
+    assert config.api_url == "https://api-gcp.harumi.io/api"
     assert config.org_id is None
-    assert active_platform_url() == "https://app.harumi.io"
+    assert active_platform_url() == "https://app-gcp.harumi.io"
 
 
 @pytest.mark.parametrize("value", [["staging"], {"a": 1}, 5, True])
@@ -714,7 +714,7 @@ def test_status_targets_the_staging_page_for_the_staging_env(monkeypatch):
 
     runner.invoke(cli.app, ["--env", "staging", "status"])
 
-    assert seen == ["https://status.dev.harumi.io/api/v1/endpoints/statuses"]
+    assert seen == ["https://status-gcp.dev.harumi.io/api/v1/endpoints/statuses"]
 
 
 def _usage_body(**overrides):

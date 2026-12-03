@@ -33,7 +33,7 @@ pip backend is required: uv can prefer a stable release for this requirement.
 Staging builds do not show update notices; repeat the update command above.
 To return to stable, run `pipx uninstall harumi` followed by `pipx install harumi`.
 A staging **build** does not select a backend:
-use `harumi --env staging login` (VPN and a staging account required), or select
+use `harumi --env staging login` (a staging account and `gcloud` access to Google IAP required), or select
 staging during login. Production remains the default.
 
 Maintainers: configure a PyPI trusted publisher for repository `harumi-io/harumi-cli`,
@@ -128,8 +128,8 @@ The CLI targets one of two environments (each with its own Supabase, so each has
 
 | Env | API | Gitea | Access |
 |---|---|---|---|
-| `production` (default) | `https://api.harumi.io/api` | `https://git.harumi.io` | public |
-| `staging` | `https://api.dev.harumi.io/api` | `https://git.dev.harumi.io` | internal, VPN-only |
+| `production` (default) | `https://api-gcp.harumi.io/api` | `https://git-gcp.harumi.io` | public |
+| `staging` | `https://api-gcp.dev.harumi.io/api` | `https://git-gcp.dev.harumi.io` | internal, behind Google IAP |
 
 Clients only ever use `production`, and are never asked about it. Harumi staff (a `@harumi.io` address) are asked which environment to use when they run `harumi login`, and that choice becomes their default. Run `harumi login` again and pick the other one to switch: if you are already logged in there with the same email, no new code is sent.
 
@@ -137,6 +137,8 @@ Clients only ever use `production`, and are never asked about it. Harumi staff (
 harumi login               # staff: pick production or staging; remembered
 harumi --env staging run   # run one command against another environment (not saved)
 ```
+
+Staging sits behind Google IAP. The CLI gets an IAP token for each staging host from `gcloud` (signed by your own IAP service account, as `scripts/iap-token.sh` in harumi-infra-gcp does) and sends it as `Proxy-Authorization`. You need `gcloud auth login` and an IAP service account. A plain `git push harumi` outside the CLI does not carry the token.
 
 Selection precedence: `--env` > `HARUMI_ENV` > the choice made at `harumi login` > `production`. Within an environment you can still override endpoints for local development:
 
@@ -239,5 +241,5 @@ There is also a thin pytest entry point, deselected by default:
 pytest -m live
 ```
 
-Staging requires the VPN. Production needs the second `--allow-prod` opt-in
+Staging needs `gcloud` access to Google IAP. Production needs the second `--allow-prod` opt-in
 because the run creates real rows in a real workspace.

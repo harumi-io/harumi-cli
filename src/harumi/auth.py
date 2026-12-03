@@ -21,6 +21,7 @@ from typing import Optional
 
 import httpx
 
+from harumi import iap
 from harumi.config import Config, clear_credentials, credentials_lock, load_credentials, save_credentials
 from harumi.errors import (
     ApiError,
@@ -51,7 +52,8 @@ def request_otp(
     """
     path = "/users/sign_up" if sign_up else "/users/otp"
     with transport_errors_as_api_error(), httpx.Client(transport=transport, timeout=30.0) as client:
-        response = client.post(f"{config.api_url}{path}", json={"email": email})
+        response = client.post(f"{config.api_url}{path}", json={"email": email}, headers=iap.headers(config.api_url))
+    iap.raise_if_refused(config.api_url, response)
     _raise_for_status(response)
 
 
@@ -61,8 +63,9 @@ def verify_otp(
     """Exchange an emailed OTP code for a session, and persist it."""
     with transport_errors_as_api_error(), httpx.Client(transport=transport, timeout=30.0) as client:
         response = client.post(
-            f"{config.api_url}/users/otp/verify", json={"email": email, "token": token}
+            f"{config.api_url}/users/otp/verify", json={"email": email, "token": token}, headers=iap.headers(config.api_url)
         )
+    iap.raise_if_refused(config.api_url, response)
     _raise_for_status(response)
     user = LoggedUser.model_validate(guard_json(response).json())
     _persist(user, replace=True)
@@ -82,8 +85,9 @@ def refresh_session(
     """
     with transport_errors_as_api_error(), httpx.Client(transport=transport, timeout=30.0) as client:
         response = client.post(
-            f"{config.api_url}/users/refresh", json={"refresh_token": refresh_token}
+            f"{config.api_url}/users/refresh", json={"refresh_token": refresh_token}, headers=iap.headers(config.api_url)
         )
+    iap.raise_if_refused(config.api_url, response)
     if _session_refused(response.status_code):
         raise NotAuthenticatedError(expired=True, environment=config.environment)
     try:

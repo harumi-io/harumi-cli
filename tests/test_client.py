@@ -217,7 +217,7 @@ def test_client_get_project_repo_returns_repo():
                 "project_id": "proj-1",
                 "owner": "dev-alice",
                 "name": "supply-chain",
-                "clone_url": "https://git.dev.harumi.io/dev-alice/supply-chain.git",
+                "clone_url": "https://git-gcp.dev.harumi.io/dev-alice/supply-chain.git",
                 "default_branch": "main",
             },
         )
@@ -264,7 +264,7 @@ def test_client_create_project_fetches_repo_separately():
                 "project_id": "proj-2",
                 "owner": "dev-alice",
                 "name": "new-project",
-                "clone_url": "https://git.dev.harumi.io/dev-alice/new-project.git",
+                "clone_url": "https://git-gcp.dev.harumi.io/dev-alice/new-project.git",
                 "default_branch": "main",
             },
         )
@@ -274,7 +274,7 @@ def test_client_create_project_fetches_repo_separately():
 
     assert project.id == "proj-2"
     assert project.repo is not None
-    assert project.repo.clone_url == "https://git.dev.harumi.io/dev-alice/new-project.git"
+    assert project.repo.clone_url == "https://git-gcp.dev.harumi.io/dev-alice/new-project.git"
     assert calls == ["/api/projects", "/api/projects/proj-2/repo"]
 
 
@@ -522,7 +522,7 @@ def test_client_get_git_token_calls_credentials_endpoint():
             json={
                 "username": "harumi-alice",
                 "token": "gitea-token-abc",
-                "git_url": "https://git.dev.harumi.io",
+                "git_url": "https://git-gcp.dev.harumi.io",
             },
         )
 
@@ -1034,7 +1034,7 @@ def test_client_get_profile_and_git_credentials_use_new_paths():
         assert request.url.path == "/api/git/credentials"
         return httpx.Response(
             200,
-            json={"username": "harumi-alice", "token": "tok", "git_url": "https://git.dev.harumi.io"},
+            json={"username": "harumi-alice", "token": "tok", "git_url": "https://git-gcp.dev.harumi.io"},
         )
 
     client = Client(api_url="https://harumi-api.test/api", transport=httpx.MockTransport(handler))
