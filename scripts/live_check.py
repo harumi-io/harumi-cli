@@ -673,7 +673,6 @@ class Runner:
         return path
 
 
-
 def _format(result: Result) -> str:
     mark = {"ok": "PASS", "fail": "FAIL", "skip": "SKIP"}[result.status]
     line = f"[{mark}] {result.step.path}"
