@@ -58,7 +58,7 @@ class Server:
         return httpx.Response(404, json={"detail": "not routed"})
 
     def client(self) -> Client:
-        return Client(api_url="https://api.harumi.io/api", transport=httpx.MockTransport(self.handler))
+        return Client(api_url="https://api-gcp.harumi.io/api", transport=httpx.MockTransport(self.handler))
 
 
 @pytest.fixture
@@ -129,7 +129,7 @@ def test_the_page_cap_stops_a_server_that_never_says_stop(server):
         rows = [_row(base + i) for i in range(PROJECTS_PAGE_SIZE)]
         return httpx.Response(200, json={"projects": rows, "total_count": 10_000_000})
 
-    client = Client(api_url="https://api.harumi.io/api", transport=httpx.MockTransport(handler))
+    client = Client(api_url="https://api-gcp.harumi.io/api", transport=httpx.MockTransport(handler))
 
     projects, total = client.list_projects_with_total()
 
@@ -317,7 +317,7 @@ class RunsServer:
             ]
             return httpx.Response(200, json={"runs": runs})
 
-        return Client(api_url="https://api.harumi.io/api", transport=httpx.MockTransport(handler))
+        return Client(api_url="https://api-gcp.harumi.io/api", transport=httpx.MockTransport(handler))
 
 
 @pytest.fixture
@@ -438,7 +438,7 @@ def test_workspace_names_come_from_the_api_the_projects_came_from(monkeypatch):
     def get_client(api_url=None, git_url=None, org=None):
         # What the real `_get_client` does: --api-url selects the server.
         transport = chosen_transport if api_url == "http://localhost:8000/api" else default_transport
-        return Client(api_url=api_url or "https://api.harumi.io/api", org_id=org, transport=transport)
+        return Client(api_url=api_url or "https://api-gcp.harumi.io/api", org_id=org, transport=transport)
 
     monkeypatch.setattr(cli, "_get_client", get_client)
 

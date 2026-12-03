@@ -16,7 +16,7 @@ from urllib.parse import quote
 
 import httpx
 
-from harumi import auth
+from harumi import auth, iap
 from harumi.config import Config, environment_scope
 from harumi.errors import (
     ApiError,
@@ -152,12 +152,12 @@ class ApiClient:
             headers = {"Authorization": f"Bearer {self._token.reveal()}"}
             if self.config.org_id:
                 headers["X-Organization"] = self.config.org_id
-            return headers, None  # no refresh token: a 401 is final
+            return {**headers, **iap.headers(self.config.api_url)}, None  # no refresh token: a 401 is final
         token, refresh = auth.signing_session(self.config, transport=self.transport)
         headers = {"Authorization": f"Bearer {token}"}
         if self.config.org_id:
             headers["X-Organization"] = self.config.org_id
-        return headers, refresh
+        return {**headers, **iap.headers(self.config.api_url)}, refresh
 
     def _headers(self) -> dict[str, str]:
         return self._signed()[0]

@@ -60,7 +60,7 @@ def server(monkeypatch):
 
     def make(*a, **k):
         s.clients.append(k)
-        return Client(api_url="https://api.harumi.io/api", transport=httpx.MockTransport(s.handler))
+        return Client(api_url="https://api-gcp.harumi.io/api", transport=httpx.MockTransport(s.handler))
 
     monkeypatch.setattr(cli, "_get_client", make)
     return s
@@ -91,7 +91,7 @@ def choose(monkeypatch, pick):
 def bind(folder, project_id="proj-bound"):
     (folder / ".harumi").mkdir()
     (folder / ".harumi" / "config.json").write_text(
-        json.dumps({"project_id": project_id, "repo": {"owner": "o", "name": "n", "clone_url": "https://git.harumi.io/o/n.git", "default_branch": "main"}})
+        json.dumps({"project_id": project_id, "repo": {"owner": "o", "name": "n", "clone_url": "https://git-gcp.harumi.io/o/n.git", "default_branch": "main"}})
     )
 
 

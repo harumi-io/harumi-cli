@@ -51,10 +51,10 @@ class Environment:
     # Public status page (Gatus) for this environment, linked from network-error
     # hints and read by `harumi status`.
     status_url: str
-    # Internal envs are VPN-only, and `harumi login` only offers the choice to
+    # Internal envs are behind Google IAP, and `harumi login` only offers the choice to
     # people with a Harumi email (see `is_internal_email`). This is UX only —
     # real access is gated by needing an account in that environment's Supabase
-    # plus the VPN.
+    # plus an IAP token (see `harumi.iap`).
     internal: bool = False
     description: str = ""
 
@@ -65,21 +65,21 @@ class Environment:
 ENVIRONMENTS: dict[str, Environment] = {
     "production": Environment(
         name="production",
-        api_url="https://api.harumi.io/api",
-        git_url="https://git.harumi.io",
-        platform_url="https://app.harumi.io",
-        status_url="https://status.harumi.io",
+        api_url="https://api-gcp.harumi.io/api",
+        git_url="https://git-gcp.harumi.io",
+        platform_url="https://app-gcp.harumi.io",
+        status_url="https://status-gcp.harumi.io",
         internal=False,
         description="Public production environment.",
     ),
     "staging": Environment(
         name="staging",
-        api_url="https://api.dev.harumi.io/api",
-        git_url="https://git.dev.harumi.io",
-        platform_url="https://app.dev.harumi.io",
-        status_url="https://status.dev.harumi.io",
+        api_url="https://api-gcp.dev.harumi.io/api",
+        git_url="https://git-gcp.dev.harumi.io",
+        platform_url="https://app-gcp.dev.harumi.io",
+        status_url="https://status-gcp.dev.harumi.io",
         internal=True,
-        description="Internal staging/dev environment (VPN-only).",
+        description="Internal staging/dev environment (behind Google IAP).",
     ),
 }
 DEFAULT_ENVIRONMENT = "production"

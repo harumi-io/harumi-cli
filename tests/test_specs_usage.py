@@ -78,7 +78,7 @@ def api(monkeypatch):
         return httpx.Response(404, json={"detail": "not routed"})
 
     monkeypatch.setattr(
-        cli, "_get_client", lambda *a, **k: Client(api_url="https://api.harumi.io/api", transport=httpx.MockTransport(handler))
+        cli, "_get_client", lambda *a, **k: Client(api_url="https://api-gcp.harumi.io/api", transport=httpx.MockTransport(handler))
     )
     return state
 

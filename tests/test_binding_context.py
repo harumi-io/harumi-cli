@@ -15,7 +15,7 @@ import pytest
 
 from harumi.config import ProjectBinding, RepoBinding, environment_for_git_url, env_config_path, _write_json
 
-REPO = RepoBinding(owner="u-1", name="solver", clone_url="https://git.harumi.io/u-1/solver.git")
+REPO = RepoBinding(owner="u-1", name="solver", clone_url="https://git-gcp.harumi.io/u-1/solver.git")
 ORG = "0b9c2f3e-1111-4222-8333-444455556666"
 
 
@@ -92,9 +92,9 @@ def test_a_legacy_binding_still_loads_and_says_its_workspace_is_unknown(tmp_path
 @pytest.mark.parametrize(
     "clone_url, expected",
     [
-        ("https://git.harumi.io/u-1/solver.git", "production"),
-        ("https://git.dev.harumi.io/u-1/solver.git", "staging"),
-        ("https://GIT.DEV.HARUMI.IO:443/u-1/solver.git", "staging"),
+        ("https://git-gcp.harumi.io/u-1/solver.git", "production"),
+        ("https://git-gcp.dev.harumi.io/u-1/solver.git", "staging"),
+        ("https://GIT-gcp.DEV.harumi.io:443/u-1/solver.git", "staging"),
         ("https://gitea.example.com/u-1/solver.git", None),
         ("not a url", None),
     ],

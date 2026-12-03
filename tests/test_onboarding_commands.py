@@ -67,7 +67,7 @@ class Server:
 def server(monkeypatch):
     s = Server()
     monkeypatch.setattr(
-        cli, "_get_client", lambda *a, **k: Client(api_url="https://api.harumi.io/api", transport=httpx.MockTransport(s.handler))
+        cli, "_get_client", lambda *a, **k: Client(api_url="https://api-gcp.harumi.io/api", transport=httpx.MockTransport(s.handler))
     )
     return s
 

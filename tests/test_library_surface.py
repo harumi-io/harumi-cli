@@ -200,8 +200,8 @@ def test_two_clients_for_two_environments_each_use_their_own_login():
     staging.list_projects()
     production.list_projects()
 
-    assert seen.seen[0][1] == "Bearer STAGING-TOKEN" and seen.seen[0][0] == "api.dev.harumi.io"
-    assert seen.seen[1][1] == "Bearer PROD-TOKEN" and seen.seen[1][0] == "api.harumi.io"
+    assert seen.seen[0][1] == "Bearer STAGING-TOKEN" and seen.seen[0][0] == "api-gcp.dev.harumi.io"
+    assert seen.seen[1][1] == "Bearer PROD-TOKEN" and seen.seen[1][0] == "api-gcp.harumi.io"
 
 
 def test_the_order_the_clients_are_used_in_does_not_matter():
@@ -216,10 +216,10 @@ def test_the_order_the_clients_are_used_in_does_not_matter():
         client.list_projects()
 
     assert [(h, t) for h, t, _ in seen.seen] == [
-        ("api.harumi.io", "Bearer PROD-TOKEN"),
-        ("api.dev.harumi.io", "Bearer STAGING-TOKEN"),
-        ("api.dev.harumi.io", "Bearer STAGING-TOKEN"),
-        ("api.harumi.io", "Bearer PROD-TOKEN"),
+        ("api-gcp.harumi.io", "Bearer PROD-TOKEN"),
+        ("api-gcp.dev.harumi.io", "Bearer STAGING-TOKEN"),
+        ("api-gcp.dev.harumi.io", "Bearer STAGING-TOKEN"),
+        ("api-gcp.harumi.io", "Bearer PROD-TOKEN"),
     ]
 
 
@@ -242,7 +242,7 @@ def test_clients_in_different_threads_do_not_share_a_login():
     [t.start() for t in threads]
     [t.join() for t in threads]
 
-    expected = {"api.dev.harumi.io": "Bearer STAGING-TOKEN", "api.harumi.io": "Bearer PROD-TOKEN"}
+    expected = {"api-gcp.dev.harumi.io": "Bearer STAGING-TOKEN", "api-gcp.harumi.io": "Bearer PROD-TOKEN"}
     assert errors == [] and len(seen.seen) == 50
     assert all(expected[host] == token for host, token, _ in seen.seen)
 

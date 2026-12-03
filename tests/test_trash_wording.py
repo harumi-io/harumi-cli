@@ -51,7 +51,7 @@ class Api:
 def api(monkeypatch):
     a = Api()
     monkeypatch.setattr(
-        cli, "_get_client", lambda *x, **k: Client(api_url="https://api.harumi.io/api", transport=httpx.MockTransport(a.handler))
+        cli, "_get_client", lambda *x, **k: Client(api_url="https://api-gcp.harumi.io/api", transport=httpx.MockTransport(a.handler))
     )
     return a
 
@@ -178,7 +178,7 @@ def test_organization_deletion_still_says_it_is_permanent(monkeypatch):
             raise AssertionError("deleted without asking")
         return httpx.Response(200, json=[{"id": "6d1c0aa5-0000-4000-8000-0000000000a1", "business_name": "Acme", "role": "owner"}])  # looked up to name it
 
-    monkeypatch.setattr(cli, "_get_client", lambda *a, **k: Client(api_url="https://api.harumi.io/api", transport=httpx.MockTransport(handler)))
+    monkeypatch.setattr(cli, "_get_client", lambda *a, **k: Client(api_url="https://api-gcp.harumi.io/api", transport=httpx.MockTransport(handler)))
     monkeypatch.setattr(cli.interactive, "is_interactive", lambda *a, **k: True)
     # The organization is the one delete that asks for its name rather than a y/N; what it must do first
     # is say, in the words below, that this is permanent and what goes with it.

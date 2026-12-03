@@ -18,7 +18,7 @@ import pytest
 
 from harumi import config, git as hgit
 
-CLONE_URL = "https://git.harumi.io/u-abc/repo.git"
+CLONE_URL = "https://git-gcp.harumi.io/u-abc/repo.git"
 TOKEN = "SECRET-TOKEN-0123"
 USER = "u-abc"
 
@@ -79,7 +79,7 @@ def config_text(folder):
     return (folder / ".git" / "config").read_text()
 
 
-def fill(folder, host="git.harumi.io"):
+def fill(folder, host="git-gcp.harumi.io"):
     request = f"protocol=https\nhost={host}\n\n"
     return subprocess.run(["git", "credential", "fill"], cwd=folder, input=request, capture_output=True, text=True)
 
@@ -96,7 +96,7 @@ def test_the_remote_is_the_plain_url_and_the_token_is_nowhere_in_the_repo(home, 
 
 
 def test_a_url_that_already_has_credentials_is_cleaned(home, repo):
-    hgit.ensure_remote(f"https://{USER}:{TOKEN}@git.harumi.io/u-abc/repo.git", cwd=repo)
+    hgit.ensure_remote(f"https://{USER}:{TOKEN}@git-gcp.harumi.io/u-abc/repo.git", cwd=repo)
 
     assert git("remote", "get-url", "harumi", cwd=repo).stdout.strip() == CLONE_URL
     assert TOKEN not in config_text(repo)
@@ -106,7 +106,7 @@ def test_setting_the_remote_twice_does_not_stack_helpers(home, repo):
     hgit.ensure_remote(CLONE_URL, cwd=repo)
     hgit.ensure_remote(CLONE_URL, cwd=repo)
 
-    helpers = git("config", "--local", "--get-all", "credential.https://git.harumi.io.helper", cwd=repo).stdout.splitlines()
+    helpers = git("config", "--local", "--get-all", "credential.https://git-gcp.harumi.io.helper", cwd=repo).stdout.splitlines()
     assert helpers == ["", hgit.CREDENTIAL_HELPER]
 
 
@@ -144,7 +144,7 @@ def test_a_good_push_is_not_copied_into_the_users_other_helper(home, repo, harum
 
     subprocess.run(
         ["git", "credential", "approve"], cwd=repo, capture_output=True, text=True,
-        input=f"protocol=https\nhost=git.harumi.io\nusername={USER}\npassword={TOKEN}\n\n",
+        input=f"protocol=https\nhost=git-gcp.harumi.io\nusername={USER}\npassword={TOKEN}\n\n",
     )
 
     assert not (tmp_path / "stale-helper.sh.stored").exists()
@@ -172,12 +172,12 @@ def test_clone_runs_with_the_helper_and_leaves_a_remote_without_the_token(home, 
     calls = []
     monkeypatch.setattr(hgit, "_run", lambda args, **kw: calls.append(args))
 
-    hgit.clone_repo(f"https://{USER}:{TOKEN}@git.harumi.io/u-abc/repo.git", tmp_path / "dest")
+    hgit.clone_repo(f"https://{USER}:{TOKEN}@git-gcp.harumi.io/u-abc/repo.git", tmp_path / "dest")
 
     (args,) = calls
     assert TOKEN not in " ".join(args) and "clone" in args
-    assert args.count("credential.https://git.harumi.io.helper=") == 1  # the reset
-    assert f"credential.https://git.harumi.io.helper={hgit.CREDENTIAL_HELPER}" in args
+    assert args.count("credential.https://git-gcp.harumi.io.helper=") == 1  # the reset
+    assert f"credential.https://git-gcp.harumi.io.helper={hgit.CREDENTIAL_HELPER}" in args
     assert args[args.index("clone") + 3] == CLONE_URL  # `clone --origin harumi <url>`: the URL given to git is the plain one
 
 
@@ -206,7 +206,7 @@ def test_a_real_clone_goes_through_the_helper(home, tmp_path, harumi_on_path):
 
 
 def old_clone(folder):
-    git("remote", "add", "harumi", f"https://{USER}:{TOKEN}@git.harumi.io/u-abc/repo.git", cwd=folder)
+    git("remote", "add", "harumi", f"https://{USER}:{TOKEN}@git-gcp.harumi.io/u-abc/repo.git", cwd=folder)
 
 
 def test_an_old_clone_is_detected_and_cleaned(home, repo, harumi_on_path):

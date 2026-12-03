@@ -33,6 +33,7 @@ from fnmatch import fnmatch
 from typing import Optional, Sequence
 from urllib.parse import quote
 
+from harumi import iap
 from harumi.errors import HarumiError
 
 
@@ -194,6 +195,16 @@ def credential_config(clone_url: str) -> list[str]:
     return ["-c", f"credential.{scope}.helper=", "-c", f"credential.{scope}.helper={CREDENTIAL_HELPER}"]
 
 
+def _iap_env(url: str) -> dict[str, str]:
+    """What git needs to get through IAP to `url`'s host: nothing for a host that is not behind it."""
+    return iap.git_env(url, os.environ)
+
+
+def _remote_iap_env(remote: str, cwd: Optional[Path]) -> dict[str, str]:
+    result = _run(["remote", "get-url", remote], cwd=cwd, check=False)
+    return _iap_env(result.stdout.strip()) if result.returncode == 0 else {}
+
+
 def _strip_credentials(url: str) -> str:
     """`https://user:token@host/x.git` -> `https://host/x.git`. Anything else comes back as it was."""
     return re.sub(r"^(https://)[^@/]+@", r"\1", url)
@@ -247,7 +258,7 @@ def clone_repo(clone_url: str, dest: Path, remote: str = "harumi") -> None:
     `git clone -c` writes the credential settings into the new repository's config before the first fetch, so the
     clone is authenticated by the helper and ends up with a remote that holds no token."""
     plain = _strip_credentials(clone_url)
-    _run([*credential_config(plain), "clone", "--origin", remote, plain, str(dest)])
+    _run([*credential_config(plain), "clone", "--origin", remote, plain, str(dest)], env=_iap_env(plain))
 
 
 # ---------------------------------------------------------------------------
@@ -316,6 +327,7 @@ def push_scratch(
         _run(
             ["push", remote, f"{commit_sha}:refs/heads/{branch}"],
             cwd=root,
+            env=_remote_iap_env(remote, root),
         )
 
     finally:
@@ -334,7 +346,7 @@ def delete_remote_scratch(
 ) -> None:
     """Delete the scratch branch from the remote (best-effort; never raises)."""
     try:
-        _run(["push", remote, f":refs/heads/{branch}"], cwd=cwd, check=False)
+        _run(["push", remote, f":refs/heads/{branch}"], cwd=cwd, env=_remote_iap_env(remote, cwd), check=False)
     except Exception:
         pass
 
@@ -572,5 +584,5 @@ def push_folder(
         cwd=folder,
     )
     sha = head_sha(cwd=folder)
-    _run(["push", "--force", remote, f"HEAD:refs/heads/{branch}"], cwd=folder)
+    _run(["push", "--force", remote, f"HEAD:refs/heads/{branch}"], cwd=folder, env=_remote_iap_env(remote, folder))
     return sha

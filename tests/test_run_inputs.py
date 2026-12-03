@@ -82,7 +82,7 @@ class Backend:
 def backend(monkeypatch):
     b = Backend()
     monkeypatch.setattr(
-        cli, "_get_client", lambda *a, **k: Client(api_url="https://api.harumi.io/api", transport=httpx.MockTransport(b.handler))
+        cli, "_get_client", lambda *a, **k: Client(api_url="https://api-gcp.harumi.io/api", transport=httpx.MockTransport(b.handler))
     )
     return b
 

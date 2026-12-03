@@ -169,7 +169,7 @@ from rich.markup import escape
 from rich.table import Table
 from rich.text import Text
 
-from harumi import __version__, auth, interactive, json_out, models, quickstart, update
+from harumi import __version__, auth, iap, interactive, json_out, models, quickstart, update
 from harumi import skills as skills_mod
 from harumi.client import Client, upload_is_staged
 from harumi.file_sync_cap import (
@@ -1017,9 +1017,9 @@ def _wait_phrase(seconds: int) -> str:
 def _format_unreachable(exc: ApiUnreachableError) -> str:
     lines = [_UNREACHABLE.get(exc.kind) or f"Couldn't reach Harumi ({escape(_printable(exc.detail.removeprefix('Could not reach harumi-api: ')))})."]
     if ENVIRONMENTS[active_environment()].internal and exc.kind not in {"tls"}:
-        # Staging is VPN-only, so "can't connect" there nearly always means the VPN. Production users are
-        # never told an environment exists.
-        lines.append("This environment is only reachable over the VPN. Is it connected?")
+        # Staging is behind Google IAP, so "can't connect" there nearly always means a missing IAP token.
+        # Production users are never told an environment exists.
+        lines.append("This environment is behind Google IAP, which needs gcloud. Is `gcloud auth login` current?")
     if exc.may_have_succeeded:
         lines.append(
             "This request changes something, so it may have gone through before the connection failed. "
@@ -1194,7 +1194,7 @@ def login(
         console.print(
             f"Environment: [bold]{config.environment}[/bold] "
             f"([dim]{config.api_url}[/dim])"
-            + (" [yellow](internal — VPN required)[/yellow]" if env.internal else "")
+            + (" [yellow](internal — Google IAP)[/yellow]" if env.internal else "")
         )
 
     if _session_still_works(config, email):
@@ -1218,7 +1218,7 @@ def login(
         )
 
     if picked:
-        # Only after the login worked: a failed attempt (VPN off, wrong code)
+        # Only after the login worked: a failed attempt (no IAP access, wrong code)
         # must not leave every later command pointed at an environment that
         # can't be reached.
         save_environment(config.environment)
@@ -1319,7 +1319,7 @@ def _choose_login_environment(
         interactive.Option(
             name,
             name,
-            hint="internal, needs the VPN" if env.internal else "public",
+            hint="internal, behind Google IAP" if env.internal else "public",
         )
         for name, env in ENVIRONMENTS.items()
     ]
@@ -1483,7 +1483,7 @@ def status() -> None:
     """Show the live status of the Harumi platform (from the public status page)."""
     url = active_status_url()  # honors --env / HARUMI_ENV / the saved default
     try:
-        response = httpx.get(f"{url}/api/v1/endpoints/statuses", timeout=10.0)
+        response = httpx.get(f"{url}/api/v1/endpoints/statuses", headers=iap.headers(url), timeout=10.0)
         response.raise_for_status()
         endpoints = response.json()
     except (httpx.HTTPError, ValueError) as exc:

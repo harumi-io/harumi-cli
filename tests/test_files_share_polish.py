@@ -102,7 +102,7 @@ class Api:
 @pytest.fixture
 def api(monkeypatch):
     a = Api()
-    monkeypatch.setattr(cli, "_get_client", lambda *x, **k: Client(api_url="https://api.harumi.io/api", transport=httpx.MockTransport(a.handler)))
+    monkeypatch.setattr(cli, "_get_client", lambda *x, **k: Client(api_url="https://api-gcp.harumi.io/api", transport=httpx.MockTransport(a.handler)))
     monkeypatch.setattr(cli, "_resolve_project", lambda p, *a, **k: p or P)
     return a
 
@@ -413,7 +413,7 @@ def test_a_link_is_described_in_plain_words(api):
     out = plain(runner.invoke(cli.app, ["share", "get", L2]).output)
 
     assert "anyone with this link" in out.lower()
-    assert "https://app.harumi.io/share/tok_wide" in out
+    assert "https://app-gcp.harumi.io/share/tok_wide" in out
     assert "no password" in out.lower()
 
 

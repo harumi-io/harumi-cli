@@ -192,7 +192,7 @@ def test_the_menu_erases_itself_and_leaves_one_clean_line(monkeypatch, capsys):
     monkeypatch.setattr("questionary.select", fake_select)
     options = [
         Option("production", "production", hint="public"),
-        Option("staging", "staging", hint="internal, needs the VPN"),
+        Option("staging", "staging", hint="internal, behind Google IAP"),
     ]
 
     value = select("Which environment?", options)
@@ -202,7 +202,7 @@ def test_the_menu_erases_itself_and_leaves_one_clean_line(monkeypatch, capsys):
     out = capsys.readouterr().out
     assert "Which environment? staging" in out
     # None of the row's decoration leaks into what stays on screen.
-    assert "internal" not in out and "VPN" not in out
+    assert "internal" not in out and "IAP" not in out
     assert "  " not in out.replace("\n", "")  # no alignment padding
 
 
