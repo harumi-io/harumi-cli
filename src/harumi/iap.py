@@ -41,6 +41,8 @@ def _gcloud(*args: str) -> str:
 
 def _mint(host: str) -> str:
     account = _gcloud("config", "get-value", "account")
+    if not account:
+        raise HarumiError("No gcloud account is signed in, and the staging environment needs one for Google IAP. Run `gcloud auth login`.")
     sa = f"harumi-iap-{account.partition('@')[0].replace('.', '-')}@{_SA_PROJECT}.iam.gserviceaccount.com"
     now = int(time.time())
     claims = {"iss": sa, "sub": sa, "aud": f"https://{host}/*", "iat": now, "exp": now + _TOKEN_TTL}

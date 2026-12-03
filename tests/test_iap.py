@@ -14,6 +14,9 @@ from harumi.client import ApiClient
 from harumi.config import Config
 
 
+REAL_MINT = iap._mint  # conftest replaces it for every test; these tests need the real one
+
+
 @pytest.fixture(autouse=True)
 def fake_gcloud(monkeypatch):
     """Records the gcloud calls and answers like gcloud does: the account, then a token written to the output file."""
@@ -29,6 +32,7 @@ def fake_gcloud(monkeypatch):
 
     monkeypatch.setattr(iap.subprocess, "run", run)
     monkeypatch.setattr(iap, "_cache", {})
+    monkeypatch.setattr(iap, "_mint", REAL_MINT)
     return calls
 
 
@@ -61,6 +65,12 @@ def test_an_expiring_token_is_made_again(fake_gcloud, monkeypatch):
     monkeypatch.setattr(iap.time, "time", lambda: now + iap._TOKEN_TTL - 10)
     iap.headers("https://api-gcp.dev.harumi.io/api")
     assert len(fake_gcloud) == 4
+
+
+def test_without_a_gcloud_account_the_error_says_to_log_in(monkeypatch):
+    monkeypatch.setattr(iap.subprocess, "run", lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0, stdout="\n", stderr=""))
+    with pytest.raises(iap.HarumiError, match="gcloud auth login"):
+        iap.headers("https://api-gcp.dev.harumi.io/api")
 
 
 def test_without_gcloud_the_error_says_what_to_install(monkeypatch):
