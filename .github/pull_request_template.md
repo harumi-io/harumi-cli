@@ -2,7 +2,7 @@
 
 ## What
 
-<!-- What changed, in a few lines. Over ~400 changed lines? Say why, or split. -->
+<!-- What changed, in a few lines. One responsibility per PR. -->
 
 ## Why
 
