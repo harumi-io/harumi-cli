@@ -114,15 +114,6 @@ def test_a_certificate_failure_says_how_to_trust_a_company_proxy(reply):
     assert "SSL_CERT_FILE" in out and "company" in out.lower()
 
 
-@pytest.mark.parametrize("error", [REFUSED, DNS, CONNECT_TIMEOUT])
-def test_staging_users_are_asked_about_iap(reply, monkeypatch, error):
-    monkeypatch.setenv("HARUMI_ENV", "staging")
-    monkeypatch.setattr("harumi.config._ACTIVE_ENV", None)
-    config.save_credentials(access_token="a", refresh_token="r", email="ana@example.com")
-
-    assert "IAP" in said(reply(error))
-
-
 @pytest.mark.parametrize("error", [REFUSED, DNS, TLS, CONNECT_TIMEOUT, READ_TIMEOUT, DROPPED])
 def test_production_users_never_hear_about_iap_or_an_environment(reply, error):
     out = said(reply(error)).lower()

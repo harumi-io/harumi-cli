@@ -200,6 +200,7 @@ class ApiClient:
                 method, url, json=json, params=params, headers=headers, **kwargs
             )
 
+        iap.raise_if_refused(url, response)
         if response.status_code == 401 and not _retried:
             if sent_with:
                 auth.renew_session(self.config, sent_with, transport=self.transport)
@@ -251,6 +252,7 @@ class ApiClient:
                 response = stack.enter_context(
                     client.stream(method, url, json=json, params=params, headers=headers)
                 )
+            iap.raise_if_refused(url, response)
             if response.status_code == 401:
                 # The 401 was entered on the same stack as the retry, so without
                 # this its connection stayed open for the whole download.
@@ -264,6 +266,7 @@ class ApiClient:
                     response = stack.enter_context(
                         client.stream(method, url, json=json, params=params, headers=headers)
                     )
+            iap.raise_if_refused(url, response)
             if response.status_code == 401:
                 raise NotAuthenticatedError(expired=True, environment=self.config.environment)
             _raise_for_status(response, streamed=True)

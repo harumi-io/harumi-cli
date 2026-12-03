@@ -9,11 +9,14 @@ Hosts outside IAP get nothing.
 from __future__ import annotations
 
 import json
+import shutil
 import subprocess
 import tempfile
 import time
 from pathlib import Path
 from urllib.parse import urlsplit
+
+import httpx
 
 from harumi.errors import HarumiError
 
@@ -27,10 +30,12 @@ _cache: dict[str, tuple[str, float]] = {}
 
 
 def _gcloud(*args: str) -> str:
-    try:
-        result = subprocess.run(["gcloud", *args], capture_output=True, text=True, check=True)
-    except FileNotFoundError:
+    # `which` follows PATHEXT: on Windows the Cloud SDK is gcloud.cmd, which a bare "gcloud" does not find.
+    exe = shutil.which("gcloud")
+    if exe is None:
         raise HarumiError("The staging environment sits behind Google IAP, which needs `gcloud`. Install it and run `gcloud auth login`.")
+    try:
+        result = subprocess.run([exe, *args], capture_output=True, text=True, check=True)
     except subprocess.CalledProcessError as exc:
         raise HarumiError(
             "Could not get an IAP token from gcloud. Check `gcloud auth login` and that you have an IAP service "
@@ -55,7 +60,7 @@ def _mint(host: str) -> str:
 
 def token_for(url: str) -> str | None:
     """The IAP token for the host of `url`, or `None` if that host is not behind IAP."""
-    host = (urlsplit(url).hostname or "").lower()
+    host = _host(url)
     if not host.endswith(IAP_HOST_SUFFIX):
         return None
     cached = _cache.get(host)
@@ -64,6 +69,25 @@ def token_for(url: str) -> str | None:
     token = _mint(host)
     _cache[host] = (token, time.time() + _TOKEN_TTL)
     return token
+
+
+def _host(url: str) -> str:
+    return (urlsplit(url).hostname or "").lower()
+
+
+def raise_if_refused(url: str, response: httpx.Response) -> None:
+    """Raise if IAP itself turned the request away, so the caller does not read it as harumi-api's answer.
+
+    IAP's own replies carry `x-goog-iap-generated-response`; harumi-api's never do. Without this a rejected token
+    (wrong audience, bad signature, clock skew) is a 401 like an expired Harumi login, and the CLI would renew a
+    session that was never the problem. The cached token is dropped so the next command mints a fresh one."""
+    if response.status_code not in (401, 403) or not response.headers.get("x-goog-iap-generated-response"):
+        return
+    _cache.pop(_host(url), None)
+    raise HarumiError(
+        f"Google IAP refused the request (HTTP {response.status_code}). "
+        "Check `gcloud auth login` and that you have an IAP service account."
+    )
 
 
 def headers(url: str) -> dict[str, str]:

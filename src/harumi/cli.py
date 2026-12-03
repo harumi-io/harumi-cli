@@ -1016,10 +1016,6 @@ def _wait_phrase(seconds: int) -> str:
 
 def _format_unreachable(exc: ApiUnreachableError) -> str:
     lines = [_UNREACHABLE.get(exc.kind) or f"Couldn't reach Harumi ({escape(_printable(exc.detail.removeprefix('Could not reach harumi-api: ')))})."]
-    if ENVIRONMENTS[active_environment()].internal and exc.kind not in {"tls"}:
-        # Staging is behind Google IAP, so "can't connect" there nearly always means a missing IAP token.
-        # Production users are never told an environment exists.
-        lines.append("This environment is behind Google IAP, which needs gcloud. Is `gcloud auth login` current?")
     if exc.may_have_succeeded:
         lines.append(
             "This request changes something, so it may have gone through before the connection failed. "
