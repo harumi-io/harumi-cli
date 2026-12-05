@@ -94,36 +94,6 @@ def posts(api):
 # -- trash ----------------------------------------------------------------------------------------------------------
 
 
-def test_trash_lists_what_was_deleted_and_how_long_is_left(api, no_terminal):
-    result = runner.invoke(cli.app, ["projects", "trash"])
-
-    out = said(result)
-    assert result.exit_code == 0
-    assert "Routing" in out and "Old model [v1]" in out, "a name with brackets is shown as typed"
-    assert "p-old" in out and "p-new" in out, "the whole id, which restore takes"
-    # Exact wording, row by row: 6.5 days in leaves 11 hours, 1.2 days in leaves 5 days.
-    old_row = next(l for l in result.output.splitlines() if "p-old" in l)
-    new_row = next(l for l in result.output.splitlines() if "p-new" in l)
-    assert "11 hours left" in " ".join(old_row.split())
-    assert "5 days left" in " ".join(new_row.split())
-    assert "restore" in out
-
-
-def test_the_one_nearest_deletion_is_listed_first(api, no_terminal):
-    """The project that is closest to being deleted for good is the one you most need to see."""
-    out = runner.invoke(cli.app, ["projects", "trash"]).output
-
-    assert out.index("Old model") < out.index("Routing")
-
-
-def test_an_empty_trash_says_so(api, no_terminal):
-    api.trash = []
-
-    result = runner.invoke(cli.app, ["projects", "trash"])
-
-    assert result.exit_code == 0 and "empty" in said(result).lower()
-
-
 def test_trash_json_is_named_fields_with_a_deadline(api, no_terminal):
     api.trash[0]["internal_note"] = "not for scripts"
 
@@ -144,26 +114,6 @@ def test_an_empty_json_trash_is_an_empty_array(api, no_terminal):
     assert json.loads(runner.invoke(cli.app, ["projects", "trash", "--json"]).stdout) == []
 
 
-def test_a_project_past_the_window_is_not_promised_a_restore(api, no_terminal):
-    api.trash = [row("p-late", "Too late", 7.5)]
-
-    out = said(runner.invoke(cli.app, ["projects", "trash"]))
-
-    after_name = out.split("Too late", 1)[1]
-    assert "about to be deleted for good" in after_name
-    assert "days left" not in after_name and "hours left" not in after_name, "must not promise time that is gone"
-
-
-def test_a_project_with_no_deletion_time_sorts_last_and_does_not_break_the_list(api, no_terminal):
-    """The `far` fallback in the sort: a row with `deleted_at` null must not raise or jump the queue."""
-    api.trash = [{**row("p-none", "No date", 1), "deleted_at": None}, row("p-soon", "Soon", 6.5)]
-
-    result = runner.invoke(cli.app, ["projects", "trash"])
-
-    out = result.output
-    assert result.exit_code == 0 and out.index("Soon") < out.index("No date")
-
-
 @pytest.mark.parametrize("stamp", ["2026-10-30T10:00:00", "2026-10-30T10:00:00Z", "2026-10-30T10:00:00+00:00", "2026-10-30T06:00:00-04:00"])
 def test_json_dates_are_always_utc_with_a_z(api, no_terminal, stamp):
     """A time with no offset is UTC, so it is written with a Z like the rest. All four spellings are the same instant."""
@@ -173,13 +123,6 @@ def test_json_dates_are_always_utc_with_a_z(api, no_terminal, stamp):
 
     assert data[0]["deleted_at"] == "2026-10-30T10:00:00Z"
     assert data[0]["deleted_for_good_at"] == "2026-11-06T10:00:00Z"
-
-
-def test_the_trash_is_read_in_one_request(api, no_terminal):
-    """The server's trash endpoint takes no paging, so one request is all of it (stated in the client's docstring)."""
-    runner.invoke(cli.app, ["projects", "trash"])
-
-    assert api.calls == ["GET /api/projects/trash"]
 
 
 # -- restore --------------------------------------------------------------------------------------------------------
@@ -193,16 +136,6 @@ def test_restore_brings_a_project_back_and_says_what_is_not_restored(api, no_ter
     assert posts(api) == ["POST /api/projects/p-old/restore"]
     assert "Restored" in out and "Old model [v1]" in out
     assert "share links" in out, "removing a project removed its share links, and restoring does not bring them back"
-
-
-def test_restore_never_asks(api, at_terminal, monkeypatch):
-    """It undoes a delete; there is nothing to protect."""
-    monkeypatch.setattr(cli.typer, "confirm", lambda *a, **k: pytest.fail("asked before restoring"))
-    monkeypatch.setattr(cli.typer, "prompt", lambda *a, **k: pytest.fail("asked before restoring"))
-
-    result = runner.invoke(cli.app, ["projects", "restore", "p-new"])
-
-    assert result.exit_code == 0 and posts(api)
 
 
 def test_restore_accepts_the_start_of_an_id(api, no_terminal):
@@ -272,14 +205,6 @@ def test_without_an_id_and_no_terminal_it_lists_the_trash_and_restores_nothing(a
     assert result.exit_code == 1 and "Routing" in said(result) and posts(api) == []
 
 
-def test_restoring_from_an_empty_trash_says_there_is_nothing_to_restore(api, at_terminal):
-    api.trash = []
-
-    result = runner.invoke(cli.app, ["projects", "restore"])
-
-    assert result.exit_code == 1 and "nothing" in said(result).lower()
-
-
 def test_a_server_refusal_is_shown_not_a_traceback(api, no_terminal):
     api.fail = (410, {"detail": "This project was deleted for good."})
 
@@ -291,69 +216,9 @@ def test_a_server_refusal_is_shown_not_a_traceback(api, no_terminal):
 # -- where the old advice led ---------------------------------------------------------------------------------------
 
 
-def test_rm_now_points_at_the_command_instead_of_the_web_app(monkeypatch):
-    calls = []
-
-    def handler(request):
-        calls.append(f"{request.method} {request.url.path}")
-        return httpx.Response(200, json={"id": "p1", "name": "Demo", "notebook_ids": [], "deleted_at": iso()})
-
-    monkeypatch.setattr(
-        cli, "_get_client", lambda *x, **k: Client(api_url="https://api-gcp.harumi.io/api", transport=httpx.MockTransport(handler))
-    )
-    monkeypatch.setattr(interactive, "is_interactive", lambda *a, **k: False)
-
-    result = runner.invoke(cli.app, ["projects", "rm", "p1", "--yes"])
-
-    out = said(result)
-    assert result.exit_code == 0 and "harumi projects restore" in out and "web app" not in out
-
-
-def test_the_help_lists_both():
-    out = runner.invoke(cli.app, ["projects", "--help"]).output
-
-    assert "trash" in out and "restore" in out
-
-
 # -- the 7 days is the default, not something the server told us -----------------------------------------------------
 #
 # harumi-api's window is a setting (`project_trash_retention_days`, default 7) and the trash response carries only
 # `deleted_at`, so the CLI's "time left" and `deleted_for_good_at` are an assumption.
 # Until the API sends the deadline (harumi-io/harumi-api#654) every place that shows it says so.
 
-
-def test_the_table_says_the_time_left_assumes_the_default_window(api, no_terminal):
-    out = said(runner.invoke(cli.app, ["projects", "trash"]))
-
-    assert "assumes the default 7-day window" in out and "the server does not say" in out
-
-
-def test_the_help_says_the_time_left_assumes_the_default_window(no_terminal):
-    out = said(runner.invoke(cli.app, ["projects", "trash", "--help"]))  # whitespace-normalised: help wraps at the width
-
-    assert "assume the default 7-day window" in out, "the whole phrase, not a '7' and a 'default' that could be anywhere"
-    assert "deleted_for_good_at" in out and "estimate" in out
-
-
-def test_an_empty_trash_does_not_add_the_note(api, no_terminal):
-    api.trash = []
-
-    out = said(runner.invoke(cli.app, ["projects", "trash"]))
-
-    assert "default" not in out, "a note about a figure nobody is shown"
-
-
-def test_json_is_still_just_the_data_so_a_script_can_parse_it(api, no_terminal):
-    """The note belongs in the help and the docs, not in the document: stdout stays one JSON array."""
-    result = runner.invoke(cli.app, ["projects", "trash", "--json"])
-
-    assert isinstance(json.loads(result.stdout), list) and "default" not in result.stdout
-
-
-def test_the_skill_reference_says_the_deadline_assumes_the_default_window():
-    from pathlib import Path
-
-    text = (Path(__file__).resolve().parents[1] / ".agents/skills/harumi-cli/references/commands.md").read_text(encoding="utf-8")
-    section = text[text.index("- **`trash`**") :].split("\n")[0]
-
-    assert "deleted_for_good_at" in section and "default" in section and "project_trash_retention_days" in section

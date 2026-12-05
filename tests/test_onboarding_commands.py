@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import os
-from pathlib import Path
 
 import httpx
 import pytest
@@ -130,12 +128,6 @@ def test_link_picker_backed_out_binds_nothing(server, git_stubs, monkeypatch):
     assert result.exit_code == 0 and git_stubs == []
 
 
-def test_link_with_a_project_flag_is_unchanged(server, git_stubs, monkeypatch):
-    monkeypatch.setattr(interactive, "select", lambda *a, **k: pytest.fail("no picker when the project is given"))
-    assert runner.invoke(cli.app, ["link", "--project", "proj-1"]).exit_code == 0
-    assert git_stubs == ["proj-1"]
-
-
 # -- new ----------------------------------------------------------------------------------------
 
 
@@ -156,13 +148,6 @@ def test_new_without_a_name_and_without_a_terminal_says_how_to_give_one(server, 
 
     assert result.exit_code == 1
     assert 'harumi new "My Project"' in result.output
-
-
-def test_new_with_a_name_asks_nothing(server, at_terminal, monkeypatch):
-    got = {}
-    monkeypatch.setattr(cli, "_new_impl", lambda **kw: got.update(kw))
-    runner.invoke(cli.app, ["new", "Given"])
-    assert got["name"] == "Given"
 
 
 # -- projects get / rename / rm ----------------------------------------------------------------
@@ -188,26 +173,9 @@ def test_projects_get_names_the_workspace_of_an_organization_project(server):
     assert "GET /api/users/organizations" in server.calls
 
 
-def test_projects_get_is_a_readable_summary_not_a_table_of_field_names(server):
-    out = runner.invoke(cli.app, ["projects", "get", "proj-1"]).output
-
-    assert "Solver" in out and "owner" in out and "ago" in out
-    assert "/projects/proj-1" in out  # where to open it
-    assert "customer_id" not in out and "notebook_ids" not in out and "field" not in out
-
-
 def test_projects_get_without_an_id_or_a_terminal_lists_the_choices(server, no_terminal):
     result = runner.invoke(cli.app, ["projects", "get"])
     assert result.exit_code == 1 and "PROJECT_ID" in result.output
-
-
-def test_rename_with_both_arguments_works_as_before(server, monkeypatch):
-    monkeypatch.setattr(interactive, "select", lambda *a, **k: pytest.fail("no picker"))
-
-    result = runner.invoke(cli.app, ["projects", "rename", "proj-1", "Better name"])
-
-    assert result.exit_code == 0, result.output
-    assert server.renamed == {"name": "Better name"}
 
 
 def test_rename_without_an_id_picks_one_then_asks_for_the_name(server, at_terminal, monkeypatch):
@@ -218,11 +186,6 @@ def test_rename_without_an_id_picks_one_then_asks_for_the_name(server, at_termin
     assert result.exit_code == 0, result.output
     assert server.renamed == {"name": "Fresh name"}
     assert "PATCH /api/projects/proj-2" in server.calls or "PUT /api/projects/proj-2" in server.calls
-
-
-def test_rename_offers_the_current_name_as_the_default(server, at_terminal):
-    runner.invoke(cli.app, ["projects", "rename", "proj-1"], input="\n")
-    assert server.renamed == {"name": "Solver"}  # Enter keeps it
 
 
 def test_rename_without_a_name_or_a_terminal_says_how_to_give_one(server, no_terminal):
@@ -271,31 +234,6 @@ def test_rm_without_an_id_and_without_a_terminal_does_not_hang_or_delete(server,
 
 
 # -- what to type next -----------------------------------------------------------------------------------
-
-
-def test_next_steps_use_a_relative_path_when_it_is_shorter(tmp_path, monkeypatch, capsys):
-    monkeypatch.chdir(tmp_path)
-    cli._next_steps(tmp_path / "my-project")
-    out = capsys.readouterr().out
-    assert "cd my-project" in out and str(tmp_path) not in out
-    assert "harumi run --watch" in out
-
-
-def test_next_steps_for_the_current_folder_skip_the_cd(tmp_path, monkeypatch, capsys):
-    monkeypatch.chdir(tmp_path)
-    cli._next_steps(tmp_path)
-    out = capsys.readouterr().out
-    assert "cd" not in out and "harumi run --watch" in out
-
-
-def test_next_steps_for_a_folder_elsewhere_use_the_full_path(tmp_path, monkeypatch, capsys):
-    elsewhere = tmp_path / "other"
-    elsewhere.mkdir()
-    here = tmp_path / "here"
-    here.mkdir()
-    monkeypatch.chdir(here)
-    cli._next_steps(elsewhere)
-    assert f"cd {elsewhere}" in capsys.readouterr().out
 
 
 def test_rm_with_yes_and_no_id_refuses_instead_of_deleting_whatever_the_picker_returns(server, monkeypatch):

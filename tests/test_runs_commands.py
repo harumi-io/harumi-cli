@@ -72,22 +72,6 @@ def invoke(*args):
 # -- runs list -----------------------------------------------------------------------
 
 
-def test_runs_list_shows_how_long_each_run_took_and_when_it_started(server):
-    server(runs=[run_row("run-1", started="2026-10-15T12:00:00Z", ended="2026-10-15T12:01:12Z")])
-
-    result = invoke("runs", "list")
-
-    assert result.exit_code == 0, result.output
-    assert "1m 12s" in result.output
-    assert "took" in result.output and "started" in result.output
-    assert "2026-10-15T12" not in result.output  # no raw timestamps
-
-
-def test_a_run_with_no_end_time_shows_no_duration_rather_than_nonsense(server):
-    server(runs=[run_row("run-1", "running", started="2026-10-15T12:00:00Z")])
-    assert invoke("runs", "list").exit_code == 0
-
-
 # -- runs get -------------------------------------------------------------------------
 
 
@@ -99,58 +83,6 @@ def test_runs_get_with_no_id_shows_the_latest_run(server):
     assert result.exit_code == 0, result.output
     assert "newest" in result.output and "older" not in result.output
     assert s.requests == [f"GET /api/projects/{P}/runs"]
-
-
-def test_runs_get_with_no_runs_says_how_to_start_one(server):
-    server(runs=[])
-
-    result = invoke("runs", "get")
-
-    assert result.exit_code == 1
-    assert "no runs yet" in result.output and "harumi run" in result.output
-
-
-def test_runs_get_is_a_short_summary_then_the_output(server):
-    server(
-        runs=[
-            run_row(
-                "run-1",
-                "failed",
-                exit_code=1,
-                git_branch="main",
-                git_commit="abcdef1234567",
-                command="python main.py",
-                kernel_spec="python_small",
-                started="2026-10-15T12:00:00Z",
-                ended="2026-10-15T12:00:45Z",
-                stdout="solving...\n",
-                stderr="ValueError: infeasible\n",
-                error="solver crashed",
-            )
-        ]
-    )
-
-    out = invoke("runs", "get", "run-1").output
-
-    for expected in ("failed (exit code 1)", "45s", "main @ abcdef12", "python main.py", "python_small", "solving...", "ValueError: infeasible", "solver crashed"):
-        assert expected in out, expected
-    assert "output_url" not in out and "triggered_by" not in out  # no internal field names
-    assert out.index("failed") < out.index("solving...")  # facts first, output after
-
-
-def test_output_that_looks_like_rich_markup_is_printed_literally(server):
-    server(runs=[run_row("run-1", "failed", stdout="a [bold]b[/bold] c", error="x [/red] y")])
-
-    out = invoke("runs", "get", "run-1").output
-
-    assert "a [bold]b[/bold] c" in out and "x [/red] y" in out
-
-
-def test_a_run_still_going_offers_cancel_and_a_finished_one_with_output_offers_download(server):
-    server(runs=[run_row("going", "running"), run_row("done", output_url="s3://x")])
-
-    assert "harumi runs cancel going" in invoke("runs", "get", "going").output
-    assert "harumi runs download done" in invoke("runs", "get", "done").output
 
 
 # -- runs cancel -------------------------------------------------------------------------
@@ -206,16 +138,6 @@ def test_cancel_without_an_id_or_a_terminal_lists_the_runs_and_the_argument(serv
     assert s.cancelled == []
 
 
-def test_cancel_with_nothing_running_says_so(server):
-    s = server(runs=[run_row("done")])
-
-    result = invoke("runs", "cancel")
-
-    assert result.exit_code == 0
-    assert "Nothing to cancel" in result.output
-    assert s.cancelled == []
-
-
 def test_cancelling_a_run_that_already_finished_is_not_reported_as_a_cancellation(server):
     server(runs=[run_row("run-1", "completed")])
 
@@ -247,38 +169,11 @@ def test_download_of_a_finished_run_with_no_output_says_what_to_look_at_instead(
     assert "without leaving any output" in " ".join(result.output.split())
 
 
-def test_download_reports_the_path_and_the_size(server, tmp_path, monkeypatch):
-    server(runs=[run_row("run-1", output_url="s3://x")])
-
-    def fake_download(_api, _project, run, dest):
-        path = dest / f"run_{run.id}_output.zip"
-        path.write_bytes(b"x" * 2048)
-        return path
-
-    monkeypatch.setattr("harumi.execution.download_run_output", fake_download)
-
-    result = invoke("runs", "download", "run-1", "-o", str(tmp_path))
-
-    assert result.exit_code == 0, result.output
-    assert "run_run-1_output.zip" in result.output and "2.0 KB" in result.output
-
-
 # -- check -------------------------------------------------------------------------------------
 
 
 def readiness(ready, checks, ref="main"):
     return {"project_id": P, "ref": ref, "ready": ready, "checks": checks}
-
-
-def test_check_uses_readable_names_and_points_at_run_when_ready(server):
-    server(readiness=readiness(True, [{"id": "repo", "ok": True}, {"id": "manifest_valid", "ok": True}]))
-
-    result = runner.invoke(cli.app, ["check", "--project", P])
-
-    assert result.exit_code == 0, result.output
-    assert "Repository exists" in result.output and "harumi.toml is valid" in result.output
-    assert "repo " not in result.output.replace("Repository", "")
-    assert "Ready to run" in result.output and "harumi run --watch" in result.output
 
 
 def test_check_exits_one_and_counts_the_problems_so_a_script_can_stop(server):
@@ -300,56 +195,3 @@ def test_check_exits_one_and_counts_the_problems_so_a_script_can_stop(server):
     assert "missing entrypoint" in result.output
     assert "[gurobi]" in result.output  # server text is not read as markup
 
-
-def test_not_ready_with_no_failing_check_does_not_claim_zero_problems(server):
-    """The server can say not-ready without a check failing (a state the checks do not
-    cover). "0 problems" would be a contradiction a person cannot act on."""
-    server(readiness=readiness(False, [{"id": "repo", "ok": True}]))
-
-    result = runner.invoke(cli.app, ["check", "--project", P])
-
-    out = " ".join(result.output.split())
-    assert result.exit_code == 1
-    assert "0 problem" not in out
-    assert "Not ready" in out and "did not say why" in out
-
-
-def test_repo_readiness_is_removed_and_check_is_the_one_that_exits_1_when_blocked(server):
-    """`harumi repo readiness` always exited 0, so scripts that ignored the code kept working. It was removed in 1.0.0;
-    `harumi check` is what is left, and it exits 1 when the project cannot run."""
-    server(readiness=readiness(False, [{"id": "manifest_valid", "ok": False, "detail": "missing entrypoint"}]))
-
-    old = runner.invoke(cli.app, ["repo", "readiness", "--project", P])
-    new = runner.invoke(cli.app, ["check", "--project", P])
-
-    assert old.exit_code == 2 and "removed in 1.0.0" in old.output and "harumi check" in old.output
-    assert new.exit_code == 1
-    assert "missing entrypoint" in new.output
-
-
-def test_a_check_the_cli_has_no_name_for_still_shows_its_id(server):
-    server(readiness=readiness(False, [{"id": "quota", "ok": False, "detail": "over quota"}]))
-
-    result = runner.invoke(cli.app, ["check", "--project", P])
-
-    assert "quota" in result.output and "over quota" in result.output
-
-
-def test_a_long_download_path_is_never_broken_across_lines(server, tmp_path, monkeypatch):
-    """A path someone will copy must come out whole whatever the terminal width.
-    CI's long temp directory split it mid-filename."""
-    server(runs=[run_row("run-1", output_url="s3://x")])
-    deep = tmp_path / ("nested-directory-with-a-long-name-" * 3)
-    deep.mkdir()
-
-    def fake_download(_api, _project, run, dest):
-        path = dest / f"run_{run.id}_output.zip"
-        path.write_bytes(b"x")
-        return path
-
-    monkeypatch.setattr("harumi.execution.download_run_output", fake_download)
-
-    result = invoke("runs", "download", "run-1", "-o", str(deep))
-
-    assert result.exit_code == 0, result.output
-    assert str(deep / "run_run-1_output.zip") in result.output

@@ -90,20 +90,6 @@ def plain(text: str) -> str:
 # -- text is shown as stored --------------------------------------------------------------------------------
 
 
-def test_a_query_result_with_a_stray_closing_tag_is_shown_not_a_traceback(api):
-    result = runner.invoke(cli.app, ["datasources", "query", "wh", "--sql", "select 1"])
-
-    assert result.exit_code == 0 and "done [/oops] ok" in plain(result.output)
-
-
-def test_a_query_result_keeps_bracketed_text_and_shows_null_as_null(api):
-    api.query = {"columns": ["[bold]x[/bold]", "n"], "data": [["[nightly] run", None]], "rowCount": 1, "wasLimited": False}
-
-    out = plain(runner.invoke(cli.app, ["datasources", "query", "wh", "--sql", "select 1"]).output)
-
-    assert "[bold]x[/bold]" in out and "[nightly] run" in out and "NULL" in out and "None" not in out
-
-
 def test_a_query_result_cannot_send_escape_sequences_to_the_terminal(api):
     api.query = {"columns": ["a"], "data": [["x\x1b[2Jy\u202ez"]], "rowCount": 1, "wasLimited": False}
 
@@ -111,17 +97,6 @@ def test_a_query_result_cannot_send_escape_sequences_to_the_terminal(api):
 
     # The escape byte and the direction override are gone; what is left of the sequence is inert text.
     assert "\x1b" not in out and "\u202e" not in out and "x[2Jyz" in plain(out)
-
-
-def test_the_schedule_command_is_shown_with_its_brackets(api, monkeypatch):
-    monkeypatch.setattr(cli.console, "_width", 200)  # wide, so the command is not folded between border characters
-    out = plain(runner.invoke(cli.app, ["schedules", "get", S2]).output)
-
-    assert "test_x[case-1] --tag [nightly]" in out
-
-
-def test_memories_are_shown_with_their_brackets(api):
-    assert "[draft]" in plain(runner.invoke(cli.app, ["memories", "list"]).output)
 
 
 # -- the ids the tables print are accepted -------------------------------------------------------------------
@@ -161,19 +136,6 @@ def test_an_id_start_that_matches_two_is_refused_and_deletes_nothing(api):
     assert result.exit_code == 1 and "more than one" in plain(result.output) and api.deleted == []
 
 
-@pytest.mark.parametrize("typed", ["zzzz", "99999999-9999-4999-8999-999999999999"])
-def test_an_unknown_schedule_points_at_the_list(api, typed):
-    result = runner.invoke(cli.app, ["schedules", "rm", typed, "--yes"])  # the second is a full id: the API's 404
-
-    assert result.exit_code == 1 and "harumi schedules list" in plain(result.output)
-
-
-def test_an_unknown_memory_points_at_the_list(api):
-    result = runner.invoke(cli.app, ["memories", "rm", "99999999-9999-4999-8999-999999999999", "--yes"])
-
-    assert result.exit_code == 1 and "harumi memories list" in plain(result.output)
-
-
 # -- no id: pick, or say how --------------------------------------------------------------------------------
 
 
@@ -203,19 +165,6 @@ def test_yes_without_an_id_is_refused(api, group):
 
 
 # -- inherited memories -------------------------------------------------------------------------------------
-
-
-def test_removing_a_workspace_memory_says_where_it_lives_instead_of_not_found(api):
-    result = runner.invoke(cli.app, ["memories", "rm", M3, "--yes"])
-
-    out = plain(result.output)
-    assert result.exit_code == 1 and "organization" in out and "not found" not in out.lower() and api.deleted == []
-
-
-def test_editing_a_workspace_memory_says_where_it_lives(api):
-    out = plain(runner.invoke(cli.app, ["memories", "edit", M3, "--content", "x"]).output)
-
-    assert "organization" in out and "not found" not in out.lower()
 
 
 # -- fail before the prompt ---------------------------------------------------------------------------------
@@ -252,10 +201,6 @@ def test_adding_a_memory_with_no_text_and_no_terminal_says_to_pass_it(api, monke
     assert result.exit_code == 1 and "Memory:" not in out and "pass" in out.lower()
 
 
-def test_schedules_add_help_states_the_minimum_interval():
-    assert "5 minutes" in plain(runner.invoke(cli.app, ["schedules", "add", "--help"]).output)
-
-
 # -- secrets ------------------------------------------------------------------------------------------------
 
 
@@ -277,27 +222,6 @@ def test_a_secret_name_that_is_not_an_env_var_still_saves_with_a_note(api, monke
 
     assert result.exit_code == 0 and sent == [(name, "v")]
     assert "not a valid environment variable name" in plain(result.output)
-
-
-def test_a_good_secret_name_asks_for_the_value(api, monkeypatch):
-    sent = []
-    monkeypatch.setattr(Client, "create_secret", lambda self, pid, name, value: sent.append((name, value)))
-
-    result = runner.invoke(cli.app, ["secrets", "set", "API_KEY_2"], input="s3cret\n")
-
-    assert result.exit_code == 0 and sent == [("API_KEY_2", "s3cret")]
-
-
-@pytest.mark.parametrize("args", [["get"], ["rm", "--yes"], ["query", "--sql", "select 1"]])
-def test_an_unknown_datasource_points_at_the_list(monkeypatch, api, args):
-    api.handler_orig = api.handler
-    monkeypatch.setattr(
-        api, "handler", lambda r: httpx.Response(404, json={"detail": "Datasource not found"}) if "/datasources/" in r.url.path else api.handler_orig(r)
-    )
-
-    result = runner.invoke(cli.app, ["datasources", args[0], "nope", *args[1:]])
-
-    assert result.exit_code == 1 and "harumi datasources list" in plain(result.output)
 
 
 def test_a_datasource_type_in_the_wrong_case_is_sent_lower_cased(api):

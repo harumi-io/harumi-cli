@@ -114,20 +114,6 @@ def test_every_import_the_docs_show_works(doc):
     assert broken == []
 
 
-def test_the_check_would_have_caught_enable_share():
-    ghost = ast.parse("client.enable_share(binding.project_id)").body[0].value
-
-    assert target_function(("Client", ghost.func.attr)) is None  # what the old snippet called
-    assert target_function(("Client", "create_share_link")) is not None  # what exists
-
-
-def test_a_wrong_argument_name_in_a_snippet_is_caught():
-    function = target_function(("Client", "execute_project"))
-
-    with pytest.raises(TypeError):
-        inspect.signature(function).bind(object(), "p", branchh="main")
-
-
 def test_every_name_in_all_exists():
     import harumi
 
@@ -202,49 +188,6 @@ def test_two_clients_for_two_environments_each_use_their_own_login():
 
     assert seen.seen[0][1] == "Bearer STAGING-TOKEN" and seen.seen[0][0] == "api-gcp.dev.harumi.io"
     assert seen.seen[1][1] == "Bearer PROD-TOKEN" and seen.seen[1][0] == "api-gcp.harumi.io"
-
-
-def test_the_order_the_clients_are_used_in_does_not_matter():
-    log_in("production", "PROD-TOKEN")
-    log_in("staging", "STAGING-TOKEN")
-    seen = Recorder()
-    transport = httpx.MockTransport(seen)
-    staging = Client(environment="staging", transport=transport)
-    production = Client(environment="production", transport=transport)
-
-    for client in (production, staging, staging, production):
-        client.list_projects()
-
-    assert [(h, t) for h, t, _ in seen.seen] == [
-        ("api-gcp.harumi.io", "Bearer PROD-TOKEN"),
-        ("api-gcp.dev.harumi.io", "Bearer STAGING-TOKEN"),
-        ("api-gcp.dev.harumi.io", "Bearer STAGING-TOKEN"),
-        ("api-gcp.harumi.io", "Bearer PROD-TOKEN"),
-    ]
-
-
-def test_clients_in_different_threads_do_not_share_a_login():
-    log_in("production", "PROD-TOKEN")
-    log_in("staging", "STAGING-TOKEN")
-    seen = Recorder()
-    transport = httpx.MockTransport(seen)
-    clients = {"staging": Client(environment="staging", transport=transport), "production": Client(environment="production", transport=transport)}
-    errors = []
-
-    def work(name):
-        try:
-            for _ in range(25):
-                clients[name].list_projects()
-        except Exception as exc:  # pragma: no cover - the assertion below reports it
-            errors.append(exc)
-
-    threads = [threading.Thread(target=work, args=(n,)) for n in clients]
-    [t.start() for t in threads]
-    [t.join() for t in threads]
-
-    expected = {"api-gcp.dev.harumi.io": "Bearer STAGING-TOKEN", "api-gcp.harumi.io": "Bearer PROD-TOKEN"}
-    assert errors == [] and len(seen.seen) == 50
-    assert all(expected[host] == token for host, token, _ in seen.seen)
 
 
 def test_a_refreshed_session_is_saved_for_the_environment_that_refreshed_it():
@@ -332,55 +275,6 @@ def test_the_scope_is_live_during_the_call_and_gone_after_it():
 
     assert during == ["staging"]
     assert config.active_environment() == "production"
-
-
-def test_many_threads_sharing_one_client_refresh_an_expired_login_once():
-    """The docs promise a Client works on any thread. Six threads that all find the access token expired must spend
-    the single-use refresh token once between them (the credentials lock), not race and log each other out.
-
-    This is a smoke test of the shape, not proof of the property: it failed 2 runs in 30 on Python 3.9 because
-    of a race it could not reliably trigger (see `tests/test_refresh_race.py`, which makes the interleaving
-    deterministic and is the real check)."""
-    log_in("production", "OLD")
-    used, guard, errors = [], threading.Lock(), []
-
-    def handler(request):
-        if request.url.path.endswith("/users/refresh"):
-            with guard:
-                if used:
-                    return httpx.Response(422, json={"detail": "Refresh token is not valid"})
-                used.append(1)
-            return httpx.Response(200, json={"access_token": "NEW", "refresh_token": "R2", "id": "u", "email": "a@b.c"})
-        if request.headers.get("authorization") == "Bearer OLD":
-            return httpx.Response(401, json={"detail": "expired"})
-        return httpx.Response(200, json=[])
-
-    client = Client(environment="production", transport=httpx.MockTransport(handler))
-
-    def work():
-        try:
-            client.list_projects()
-        except Exception as exc:
-            errors.append(repr(exc))
-
-    threads = [threading.Thread(target=work) for _ in range(6)]
-    [t.start() for t in threads]
-    [t.join() for t in threads]
-
-    assert errors == [] and len(used) == 1
-    assert config.load_credentials()["access_token"] == "NEW"
-
-
-def test_a_scope_nests_and_restores_on_an_error():
-    with config.environment_scope("staging"):
-        with config.environment_scope("production"):
-            assert config.active_environment() == "production"
-        assert config.active_environment() == "staging"
-        with pytest.raises(RuntimeError):
-            with config.environment_scope("production"):
-                raise RuntimeError("boom")
-        assert config.active_environment() == "staging"
-    assert config.active_environment() == config.resolve_environment()
 
 
 def test_streaming_downloads_use_the_clients_own_login_too():

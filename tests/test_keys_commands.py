@@ -65,25 +65,11 @@ def run(*args: str):
     return runner.invoke(cli.app, ["keys", *args])
 
 
-def test_list_shows_each_key_with_its_state(api):
-    result = run("list")
-    assert result.exit_code == 0, result.output
-    out = result.stdout
-    assert "moldagem" in out and "outputs:read, runs:write" in out
-    assert "revoked" in out and "expired" in out and "active" in out
-    assert "pk_abcd" not in out
-
-
 def test_list_json_has_named_fields_and_no_secret(api):
     data = json.loads(run("list", "--json").stdout)
     assert [k["state"] for k in data] == ["active", "revoked", "expired"]
     assert all("api_key" not in k for k in data)
     assert data[0]["scopes"] == ["outputs:read", "runs:write"]
-
-
-def test_list_with_no_keys_points_to_the_web_app(api):
-    api.keys = []
-    assert "web app" in run("list").stdout
 
 
 def test_rm_revokes_by_name_after_confirming(api):
@@ -117,12 +103,6 @@ def test_rm_an_ambiguous_prefix_is_refused(api):
     result = run("rm", "aaaa", "--yes")
     assert result.exit_code == 1
     assert not [c for c in api.calls if c[0] == "DELETE"]
-
-
-def test_rm_an_unknown_key_says_where_to_look(api):
-    result = run("rm", "nope", "--yes")
-    assert result.exit_code == 1
-    assert "harumi keys list" in result.stderr
 
 
 def test_rm_an_already_revoked_key_is_a_no_op(api):

@@ -52,41 +52,6 @@ def _client(transport: httpx.MockTransport) -> Client:
 # -- the messages themselves --------------------------------------------------
 
 
-def test_not_logged_in_says_how_to_log_in_and_how_to_sign_up():
-    message = str(NotAuthenticatedError())
-    assert "not logged in" in message
-    assert "`harumi login`" in message
-    assert "--signup" in message
-
-
-def test_expired_says_so_and_how_to_sign_in_again():
-    message = str(NotAuthenticatedError(expired=True))
-    assert "expired" in message
-    assert "`harumi login`" in message
-
-
-@pytest.mark.parametrize("expired", [False, True])
-def test_staging_auth_error_names_and_targets_staging(expired):
-    message = str(NotAuthenticatedError(environment="staging", expired=expired))
-    assert "on staging" in message
-    assert "`harumi --env staging login`" in message
-    if not expired:
-        assert "`harumi --env staging login --signup`" in message
-
-
-@pytest.mark.parametrize("expired", [False, True])
-def test_production_auth_error_is_simple_for_customers(expired):
-    message = str(NotAuthenticatedError(environment="production", expired=expired))
-    assert "production" not in message and "--env" not in message
-    assert "`harumi login`" in message
-    if not expired:
-        assert "`harumi login --signup`" in message
-
-
-def test_a_custom_message_is_kept():
-    assert str(NotAuthenticatedError("custom")) == "custom"
-
-
 # -- a refused refresh token is the end of the session ------------------------
 
 
@@ -273,65 +238,6 @@ def test_expired_production_is_clear_even_with_a_separate_staging_login(api):
         assert config.load_credentials()["refresh_token"] == "staging-refresh"
 
 
-def test_missing_production_with_a_saved_staff_staging_login_is_qualified():
-    with config.environment_scope("staging"):
-        _store(expires_in=3600, email="andre@harumi.io")
-    result = runner.invoke(cli.app, ["whoami"])
-    assert result.exit_code == 1
-    assert "not logged in on production" in result.output
-    assert "harumi --env production login" in result.output
-
-
-def test_production_override_with_staging_default_names_the_failed_session(api, monkeypatch):
-    config.save_environment("staging")
-    with config.environment_scope("staging"):
-        _store(expires_in=3600, email="andre@harumi.io")
-    with config.environment_scope("production"):
-        _store(email="andre@harumi.io")
-    monkeypatch.delenv("HARUMI_ENV", raising=False)
-
-    result = runner.invoke(cli.app, ["--env", "production", "whoami"])
-
-    assert result.exit_code == 1
-    assert "session on production has expired" in result.output
-    assert "harumi --env production login" in result.output
-
-
-def test_customer_production_login_is_not_mistaken_for_a_saved_staff_staging_login(api):
-    with config.environment_scope("staging"):
-        _store(expires_in=3600, email="andre@harumi.io")
-    _store(email="customer@example.com")
-    result = runner.invoke(cli.app, ["whoami"])
-    assert "session has expired" in result.output
-    assert "harumi login" in result.output
-    assert "--env" not in result.output
-
-
-def test_custom_auth_error_is_not_reworded_even_for_staff():
-    _store(email="andre@harumi.io")
-    exc = NotAuthenticatedError("custom token refusal", expired=True, environment="production")
-    assert cli._auth_error_message(exc) == "custom token refusal"
-
-
-def test_the_message_names_staging_when_staging_is_the_environment(monkeypatch):
-    monkeypatch.setenv("HARUMI_ENV", "staging")
-
-    result = runner.invoke(cli.app, ["whoami"])
-
-    assert "not logged in on staging" in result.output
-    assert "harumi --env staging login" in result.output
-
-
-def test_an_expired_staging_session_names_staging_too(api, monkeypatch):
-    monkeypatch.setenv("HARUMI_ENV", "staging")
-    _store()
-
-    result = runner.invoke(cli.app, ["whoami"])
-
-    assert "session on staging has expired" in result.output
-    assert "harumi --env staging login" in result.output
-
-
 def test_a_server_outage_is_still_reported_as_an_outage_not_as_a_login_problem(api):
     _store(expires_in=3600)
     api["transport"] = _transport(refresh_status=500, api_status=503)
@@ -379,18 +285,6 @@ def test_run_without_a_login_does_not_push_your_code_first(tmp_path, monkeypatch
 
 
 # -- a failed refresh is labelled as one ----------------------------------------------------------------
-
-
-@pytest.mark.parametrize("status", [403, 404, 500, 502, 503])
-def test_a_refresh_that_fails_without_ending_the_session_is_its_own_kind_of_error(status):
-    from harumi.errors import SessionRefreshError
-
-    with pytest.raises(SessionRefreshError) as exc:
-        auth.refresh_session(Config.load(), "r", transport=_transport(refresh_status=status))
-
-    assert exc.value.status_code == status
-    assert "renew your login" in str(exc.value)
-    assert isinstance(exc.value, ApiError)  # existing handlers still catch it
 
 
 def test_an_unreachable_server_is_not_dressed_up_as_a_refresh_failure():

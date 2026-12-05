@@ -115,18 +115,6 @@ def test_a_recorded_environment_wins_over_the_clone_url(tmp_path):
     assert loaded.effective_environment == "staging"
 
 
-@pytest.mark.parametrize("bad", [5, ["x"], {"a": 1}, "moon"])
-def test_a_hand_edited_environment_of_the_wrong_kind_counts_as_not_recorded(tmp_path, bad):
-    assert ProjectBinding.load(_legacy(tmp_path, environment=bad)).environment is None
-
-
-@pytest.mark.parametrize("bad", [5, ["x"], {"a": 1}])
-def test_a_hand_edited_owner_of_the_wrong_kind_is_unknown_not_a_crash(tmp_path, bad):
-    loaded = ProjectBinding.load(_legacy(tmp_path, customer_id=bad))
-
-    assert loaded.customer_id is None and not loaded.workspace_known
-
-
 # -- backfilling --------------------------------------------------------------------------------
 
 

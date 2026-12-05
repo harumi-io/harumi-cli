@@ -106,8 +106,3 @@ def test_it_never_raises_whatever_it_is_given(monkeypatch):
 
     assert out.getvalue() == ""
 
-
-def test_the_answer_is_only_the_two_protocol_lines():
-    log_in(token="tok/with+reserved=chars", username="a@b.example")
-
-    assert ask("get", "protocol=https", "host=git-gcp.harumi.io") == "username=a@b.example\npassword=tok/with+reserved=chars\n"

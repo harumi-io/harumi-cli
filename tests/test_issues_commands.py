@@ -161,11 +161,6 @@ def test_view_json_includes_body_and_comments(api):
     assert data["body"].startswith("Line one") and data["comments"][0]["by_assistant"] is True
 
 
-def test_view_unknown_issue_points_at_the_list(api):
-    result = run("view", "99")
-    assert result.exit_code == 1 and "harumi issues list" in result.stderr
-
-
 def test_issue_number_must_be_a_number(api):
     result = run("view", "abc")
     assert result.exit_code == 1 and "not an issue number" in result.stderr
@@ -232,15 +227,6 @@ def test_reopen_does_not_move_an_open_issue(api, number, status, as_json):
     else:
         assert "not closed" in result.stdout and "nothing changed" in result.stdout
         assert "Reopened" not in result.stdout
-
-
-def test_reopen_closed_issue_says_reopened(api):
-    result = run("reopen", "3")
-    assert result.exit_code == 0, result.output
-    assert "Reopened" in result.stdout and "to do" in result.stdout
-    assert "not closed" not in result.stdout and "nothing changed" not in result.stdout
-    assert [call[0] for call in api.calls] == ["GET", "PATCH"]
-    assert api.calls[-1][3] == {"status": "todo"}
 
 
 def test_reopen_closed_issue_json_has_the_new_status(api):

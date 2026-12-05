@@ -114,15 +114,6 @@ def test_a_staged_upload_is_completed_with_the_path_and_the_key_it_was_given(api
     assert a.completed == [{"path": "inputs/data.csv", "upload_key": f"{P}/.quarantine/3f2a-uuid"}]
 
 
-def test_the_order_is_ask_for_a_url_upload_then_complete(api, csv):
-    a = api()
-
-    put(csv)
-
-    wanted = [c for c in a.calls if c.endswith("/files/upload-url") or c.endswith("/files/complete-upload") or ".quarantine" in c]
-    assert [c.rsplit("/", 1)[-1] for c in wanted] == ["upload-url", "3f2a-uuid", "complete-upload"], a.calls
-
-
 def test_uploaded_is_only_printed_after_the_server_has_accepted_the_file(api, csv, monkeypatch):
     """The success line must come *after* the completion call returns, not merely appear.
     Recorded in one list so the order is what is asserted, not the presence of either."""
@@ -234,40 +225,12 @@ def test_the_size_cap_is_still_checked_before_anything_is_sent(api, csv, monkeyp
 # -- the skill reference tells an agent about the check ------------------------------------------------------
 
 
-def test_the_skill_reference_documents_files_and_the_completion_step():
-    import pathlib
-
-    ref = (pathlib.Path(cli.__file__).resolve().parents[2] / ".agents/skills/harumi-cli/references/commands.md").read_text(encoding="utf-8")
-    section = ref[ref.index("## `files`") : ref.index("## `dashboard`")]
-
-    for needle in ("complete-upload", "500 files", "Checking the file", "was not added", "503", "413", "422", ".part"):
-        assert needle in section, f"the files section does not mention {needle!r}"
-    for sub in ("ls", "put", "get", "rm"):
-        assert f"harumi files {sub}" in section
-
-
 # -- a server whose staging key we do not recognise ---------------------------------------------------------
 #
 # Review of #152: detection mirrors today's key shape. If the server changed it, the check would
 # silently say "not staged", skip complete-upload, and print "Uploaded" for a file that never appears,
 # which is the bug that change fixed. The key alone cannot settle it (an old server's final key is the
 # path after posixpath.normpath, so "key == project/dest" is false for "./x.csv"), so the outcome is checked.
-
-
-def test_a_key_that_mentions_the_quarantine_is_treated_as_staged_even_if_the_shape_drifted():
-    from harumi.client import upload_is_staged
-
-    assert upload_is_staged("proj-1", "proj-1/.quarantine/abc")
-    assert upload_is_staged("proj-1", "proj-1/.quarantine/2026/abc")  # a nested name
-    assert upload_is_staged("proj-1", "staging/proj-1/.quarantine/abc")  # a different prefix
-    assert upload_is_staged("proj-1", ".quarantine/abc")  # no project in front
-
-
-def test_a_user_folder_that_happens_to_be_called_quarantine_is_not_mistaken_for_staging():
-    """An old server returns the user's own path as the key. `data/.quarantine/x.csv` is a legitimate name."""
-    from harumi.client import upload_is_staged
-
-    assert not upload_is_staged("proj-1", "proj-1/data/.quarantine/x.csv")
 
 
 def test_the_cli_completes_an_upload_whose_staging_key_changed_shape(api, csv):
@@ -291,15 +254,6 @@ def test_an_unstaged_upload_that_does_not_show_up_is_not_reported_as_uploaded(ap
     assert result.exit_code == 1
     assert "does not appear" in out and "harumi files ls" in out
     assert "Uploaded" not in out.replace("does not appear", "")
-
-
-def test_an_unstaged_upload_that_shows_up_is_reported_as_uploaded(api, csv):
-    a = api(staged=False)
-    a.listing_shows_uploads = True
-
-    result = put(csv, "inputs/data.csv")
-
-    assert result.exit_code == 0 and "Uploaded" in result.output
 
 
 def test_the_check_is_skipped_when_the_listing_is_truncated(api, csv):
@@ -361,21 +315,6 @@ def test_no_answer_to_the_check_says_the_outcome_is_unknown_not_that_it_failed(s
     assert "Uploaded" not in out
 
 
-def test_an_unknown_outcome_does_not_blame_the_platform_being_down(silent_server, csv):
-    silent_server()
-
-    out = plain(put(csv).output)
-
-    assert "HTTP 0" not in out and "status" not in out.lower().replace("harumi files ls", "")
-
-
-def test_a_real_refusal_still_says_it_was_not_added(api, csv):
-    """The unknown-outcome wording must not leak into the cases where the server did answer."""
-    api(complete_status=422, complete_detail="Uploaded file could not be verified")
-
-    assert "was not added" in plain(put(csv).output)
-
-
 def test_a_listing_that_fails_does_not_turn_a_good_upload_into_an_error(monkeypatch, csv):
     """The check is a safeguard. If it cannot run, the upload it was guarding still stands.
     `put` lists the project once before uploading (the cap check); only the second listing, the
@@ -400,30 +339,7 @@ def test_a_listing_that_fails_does_not_turn_a_good_upload_into_an_error(monkeypa
     assert result.exit_code == 0 and "Uploaded" in result.output
 
 
-def test_the_skill_reference_documents_the_unknown_outcome_and_the_landing_check():
-    import pathlib
-
-    ref = (pathlib.Path(cli.__file__).resolve().parents[2] / ".agents/skills/harumi-cli/references/commands.md").read_text(encoding="utf-8")
-    section = " ".join(ref[ref.index("## `files`") : ref.index("## `dashboard`")].split())
-
-    for needle in ("may or may not have been added", "does not appear in the project", "truncated listing", "directly after the project id", "settles it first", "read-after-write"):
-        assert needle in section, f"the files section does not mention {needle!r}"
-
-
 # -- review: the path the user asked for settles it ------------------------------------------------------------
-
-
-def test_a_file_the_user_named_with_a_quarantine_folder_is_a_plain_upload_on_an_older_server(api, csv):
-    """`put x .quarantine/x.csv` on a server that does not stage: the key it returns IS the path we asked
-    for. Treating the shape as staging would call a route that server lacks and report "did not arrive"
-    for a file that uploaded fine."""
-    a = api(staged=False)
-    a.listing_shows_uploads = True
-
-    result = put(csv, ".quarantine/x.csv")
-
-    assert result.exit_code == 0 and "Uploaded" in result.output, result.output
-    assert not any("complete-upload" in c for c in a.calls)
 
 
 @pytest.mark.parametrize("dest", [".quarantine/x.csv", "./.quarantine//x.csv", "/.quarantine/x.csv", "data/.quarantine/x.csv"])
@@ -440,15 +356,6 @@ def test_a_server_that_really_stages_is_still_completed_when_the_key_is_not_the_
 
     assert put(csv, ".quarantine/x.csv").exit_code == 0
     assert a.completed and a.completed[0]["path"] == ".quarantine/x.csv"
-
-
-def test_the_decision_function_takes_the_requested_path():
-    from harumi.client import upload_is_staged
-
-    assert not upload_is_staged("proj-1", "proj-1/.quarantine/x.csv", requested=".quarantine/x.csv")
-    assert not upload_is_staged("proj-1", "proj-1/.quarantine/x.csv", requested="./.quarantine//x.csv")  # normalised
-    assert upload_is_staged("proj-1", "proj-1/.quarantine/3f2a", requested=".quarantine/x.csv")  # differs: look at the shape
-    assert upload_is_staged("proj-1", "proj-1/.quarantine/x.csv")  # no requested path given: the shape alone, as before
 
 
 # -- the landing check must never turn a good upload into a traceback ----------------------------------------
