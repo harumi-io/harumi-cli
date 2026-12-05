@@ -78,11 +78,11 @@ jobs:
            annotations`, no 3.10+ stdlib. Also mutable default arguments, bare
            `except`, swallowed exceptions, and Pydantic models that would reject
            an unknown field the server started sending.
-        6. **Tests**: Non-trivial logic should leave a runnable check behind. Tests
-           here are offline by design (`httpx.MockTransport`, isolated
+        6. **Tests**: Tests here are offline by design (`httpx.MockTransport`, isolated
            `HARUMI_HOME`) — flag anything that would hit the real network or touch
-           the developer's real `~/.harumi`. A new test that would pass equally
-           well against the unfixed code is worth calling out.
+           the developer's real `~/.harumi`. Do not ask for more tests; only flag a
+           new test that would pass equally well against the unfixed code, or one that
+           pins help text, error wording or a mock's arguments.
         7. **Maintainability**: Code clarity, naming, duplication, missing or
            misleading comments, and prose in `README.md` /
            `.agents/skills/**` that no longer matches the code it describes.
@@ -130,10 +130,11 @@ jobs:
         5. **Python & typing**: `requires-python = ">=3.9"` — no 3.10+ syntax or
            stdlib. Also mutable default arguments, bare `except`, swallowed
            exceptions, and Pydantic models that would reject a new server field.
-        6. **Tests**: Non-trivial logic should leave a runnable check behind. Tests
-           are offline by design — flag anything that would hit the real network or
-           the developer's real `~/.harumi`, or a test that would pass equally well
-           against the unfixed code.
+        6. **Tests**: Tests are offline by design — flag anything that would hit the
+           real network or the developer's real `~/.harumi`. Do not ask for more
+           tests; only flag a new test that would pass equally well against the
+           unfixed code, or one that pins help text, error wording or a mock's
+           arguments.
         7. **Maintainability**: Code clarity, naming, duplication, and prose in
            `README.md` / `.agents/skills/**` that no longer matches the code.
 

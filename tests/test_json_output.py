@@ -161,11 +161,6 @@ def test_json_fails_like_any_other_call_with_stdout_empty(api, args):
     assert result.exit_code == 1 and result.stdout == "" and "boom" in result.stderr
 
 
-@pytest.mark.parametrize("args", COMMANDS, ids=ids)
-def test_the_option_is_documented_in_help(args):
-    assert "--json" in runner.invoke(cli.app, [*args, "--help"]).stdout
-
-
 LISTS = [
     (["projects", "list"], "projects"), (["runs", "list"], "runs"), (["share", "list"], "links"), (["datasources", "list"], "datasources"),
     (["schedules", "list"], "schedules"), (["memories", "list"], "memories"), (["org", "list"], "orgs"), (["specs"], "specs"), (["examples"], "examples"),
@@ -304,19 +299,6 @@ def test_org_members_with_json_and_no_organization_never_opens_a_menu(api, monke
     result = runner.invoke(cli.app, [*args, "--json"])
 
     assert result.exit_code == 1 and result.stdout == "" and "organization" in result.stderr.lower()
-
-
-def test_usage_without_a_plan_says_so_as_data(api, monkeypatch):
-    orig = api.handler
-
-    def no_plan(request):
-        if request.url.path.endswith("/billing/entitlement/me"):
-            return httpx.Response(200, json={"paywall_enabled": True, "personal": {"active": False, "tier": "none", "reason": "no_subscription"}, "organizations": []})
-        return orig(request)
-
-    monkeypatch.setattr(api, "handler", no_plan)
-
-    assert j(api, "usage") == {"workspace": None, "active": False, "reason": "no_subscription"}
 
 
 @pytest.mark.parametrize("org_id, expected", [(None, "no_subscription"), (ORG, "org_not_subscribed")])

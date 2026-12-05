@@ -2,35 +2,10 @@
 
 from __future__ import annotations
 
-import re
 
 import pytest
 
 import harumi.skills as skills
-
-
-def _frontmatter(skill_md_path):
-    text = skill_md_path.read_text()
-    match = re.match(r"^---\n(.*?)\n---\n", text, re.DOTALL)
-    assert match, f"{skill_md_path} has no YAML frontmatter block"
-    return match.group(1)
-
-
-def test_bundled_skills_have_valid_frontmatter():
-    dirs = skills.bundled_skill_dirs()
-    names = {d.name for d in dirs}
-    assert {"harumi-cli", "harumi-cli-setup"}.issubset(names)
-
-    for skill_dir in dirs:
-        front = _frontmatter(skill_dir / "SKILL.md")
-        name_match = re.search(r"^name:\s*(\S+)\s*$", front, re.MULTILINE)
-        assert name_match, f"{skill_dir}/SKILL.md missing `name:`"
-        assert name_match.group(1) == skill_dir.name, (
-            f"frontmatter name {name_match.group(1)!r} must match folder {skill_dir.name!r}"
-        )
-        assert re.search(r"^description:", front, re.MULTILINE), (
-            f"{skill_dir}/SKILL.md missing `description:`"
-        )
 
 
 def test_install_writes_every_bundled_skill_to_every_target(tmp_path, monkeypatch):

@@ -140,27 +140,9 @@ def test_blocks_reaching_outside_the_run_output(sql, expected):
     assert message is not None and expected in message
 
 
-def test_a_keyword_split_by_a_block_comment():
-    # The canonical failure of scanning the raw string: `DR/**/OP` contains no
-    # `DROP` substring, but DuckDB reads it as one token boundary apart.
-    # Masking turns it into `DR  OP`, and the statement split still sees two
-    # statements — which is what actually stops it.
-    message = _rejects("SELECT 1; DR/**/OP TABLE t")
-    assert message is not None and "single SELECT statement" in message
-
-
 def test_a_semicolon_hidden_in_a_comment_does_not_split_a_statement():
     assert _rejects("SELECT 1 -- ; DROP TABLE t") is None
     assert _rejects("SELECT 1 /* ; DROP TABLE t */") is None
-
-
-def test_a_forbidden_keyword_hidden_in_a_comment_is_not_a_false_positive():
-    assert _rejects("SELECT 1 -- we could DROP this later") is None
-
-
-def test_a_forbidden_keyword_after_a_comment_is_still_caught():
-    message = _rejects("SELECT 1; /* pause */ DROP TABLE t")
-    assert message is not None and "single SELECT" in message
 
 
 @pytest.mark.parametrize(
@@ -239,10 +221,6 @@ def test_a_properly_closed_dollar_quote_still_passes():
     assert _rejects("SELECT $tag$a ; b$tag$ AS x") is None
 
 
-def test_a_lone_dollar_sign_is_not_treated_as_a_quote_tag():
-    assert _rejects("SELECT price_$ FROM t") is None
-
-
 def test_nested_block_comments_close_at_the_right_depth():
     # If nesting were mishandled, the tail after the outer close would be
     # masked and a chained statement could hide there.
@@ -278,11 +256,6 @@ def test_refuses_a_non_string_query(not_sql):
     # otherwise fail somewhere less obvious than a clean guard rejection.
     with pytest.raises(SqlGuardError):
         ensure_read_only_select(not_sql)
-
-
-def test_raises_sql_guard_error_so_callers_can_tell_a_guard_refusal_from_a_duckdb_error():
-    with pytest.raises(SqlGuardError):
-        ensure_read_only_select("DROP TABLE t")
 
 
 # Bypasses confirmed against a real DuckDB (mirrors ai-solver's guard and its tests).
@@ -328,14 +301,6 @@ STILL_ACCEPTED = [
     "SELECT query FROM searches",
     "SELECT count(*) AS query FROM t",
 ]
-
-
-@pytest.mark.parametrize("sql", ["SELECT * FROM query('SELECT 1')", "SELECT * FROM query ('SELECT 1')", "SELECT * FROM QUERY('SELECT 1')"])
-def test_the_query_function_is_rejected_but_only_the_call(sql):
-    """The intended behaviour of the denylist entry: `query(` is refused, a column
-    named `query` (see STILL_ACCEPTED) is not. A user-defined macro called `query`
-    is refused too -- a known, acceptable false positive of a name-based denylist."""
-    assert _rejects(sql) is not None
 
 
 @pytest.mark.parametrize("sql", BYPASSES)

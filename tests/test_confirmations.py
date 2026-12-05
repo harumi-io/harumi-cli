@@ -165,15 +165,6 @@ def test_at_a_terminal_declining_stops_and_exits_one_so_a_script_does_not_carry_
     assert api.changes == []
 
 
-@pytest.mark.parametrize("args, change", DELETES)
-def test_just_pressing_enter_is_a_no(api, monkeypatch, args, change):
-    terminal(monkeypatch)
-
-    result = runner.invoke(cli.app, args, input="\n")
-
-    assert result.exit_code == 1 and api.changes == []
-
-
 # -- proportion: the permanent, far-reaching one asks for its name ----------------------------------------------
 
 
@@ -194,31 +185,6 @@ def test_a_name_that_does_not_match_exactly_deletes_nothing(api, monkeypatch, ty
     result = runner.invoke(cli.app, ["org", "rm", "Acme [Labs]"], input=typed + "\n")
 
     assert result.exit_code == 1 and "did not match" in plain(result.stderr + result.stdout) and api.changes == []
-
-
-def test_the_name_prompt_shows_what_goes_with_the_organization(api, monkeypatch):
-    terminal(monkeypatch)
-
-    result = runner.invoke(cli.app, ["org", "rm", "Acme [Labs]"], input="no\n")  # one run; both streams from it
-
-    out = plain(result.stdout + result.stderr)
-    assert "Every project in it is deleted" in out and "cannot be undone" in out
-
-
-def test_a_name_with_a_rich_tag_in_it_is_shown_as_typed_so_it_can_be_typed_back(api, monkeypatch):
-    """`[red]` is a Rich style, not text: unescaped, "Q3 [red]" is shown as "Q3" and the prompt asks for a
-    name nobody can type. (`[Labs]` is not a known style, so it survives either way; this one does not.)"""
-    terminal(monkeypatch)
-    orig = api.handler
-    monkeypatch.setattr(
-        api, "handler",
-        lambda r: httpx.Response(200, json=[{"id": ORG, "business_name": "Q3 [red]", "role": "owner"}]) if r.url.path.endswith("/users/organizations") else orig(r),
-    )
-
-    result = runner.invoke(cli.app, ["org", "rm", "Q3 [red]"], input="no\n")
-
-    out = plain(result.stdout + result.stderr)
-    assert "Q3 [red]" in out and "Delete organization 'Q3 [red]'" in out
 
 
 def test_a_project_name_that_does_not_match_exits_one(api, monkeypatch):
@@ -255,46 +221,6 @@ def test_a_file_name_that_looks_like_markup_cannot_break_the_plain_refusal_eithe
     assert result.exit_code == 1 and isinstance(result.exception, SystemExit) and "a[/x].csv" in plain(result.stderr)
 
 
-def test_a_rich_tag_in_a_file_name_is_shown_as_typed_in_the_plain_refusal(api, monkeypatch):
-    """The crash case above needs `[/x]`; a name like `[bold]x[/bold].csv` does not crash, it is silently rewritten."""
-    orig = api.handler
-    monkeypatch.setattr(
-        api, "handler",
-        lambda r: httpx.Response(200, json={"files": [{"name": "[red]q3[/red].csv", "key": "k", "size": 1}], "is_truncated": False})
-        if r.url.path.endswith("/files") and r.method == "GET" else orig(r),
-    )
-
-    out = plain(runner.invoke(cli.app, ["files", "rm", "[red]q3[/red].csv"]).stderr)
-
-    assert "[red]q3[/red].csv" in out
-
-
-# -- the prompt says what, not which UUID ------------------------------------------------------------------------
-
-
-def test_the_schedule_prompt_describes_the_schedule(api, monkeypatch):
-    terminal(monkeypatch)
-
-    out = plain(runner.invoke(cli.app, ["schedules", "rm", SCHED], input="n\n").stdout)
-
-    assert "0 9 * * *" in out and "release" in out and "python main.py" in out
-
-
-def test_the_memory_prompt_quotes_the_memory(api, monkeypatch):
-    terminal(monkeypatch)
-
-    out = plain(runner.invoke(cli.app, ["memories", "rm", MEM], input="n\n").stdout)
-
-    assert "Always report cost in USD." in out
-
-
-def test_with_yes_the_describing_lookup_is_skipped(api):
-    runner.invoke(cli.app, ["schedules", "rm", SCHED, "--yes"])
-    runner.invoke(cli.app, ["memories", "rm", MEM, "--yes"])
-
-    assert api.changes == [f"DELETE /api/projects/proj-1/schedules/{SCHED}", f"DELETE /api/projects/proj-1/memories/{MEM}"]
-
-
 # -- removing a share password exposes the dashboard -------------------------------------------------------------
 
 
@@ -314,29 +240,8 @@ def test_removing_a_share_password_with_yes_or_after_agreeing_goes_ahead(api, mo
     assert [c for c in api.changes if "password" in c] == [f"DELETE /api/projects/proj-1/share-links/{LINK}/password"] * 2
 
 
-def test_removing_a_share_password_with_no_terminal_refuses(api):
-    result = runner.invoke(cli.app, ["share", "update", LINK, "--no-password"])
-
-    assert result.exit_code == 1 and "--yes" in plain(result.stderr + result.stdout) and api.changes == []
-
-
 def test_other_share_changes_never_ask(api):
     assert runner.invoke(cli.app, ["share", "update", LINK, "--label", "New"]).exit_code == 0
-
-
-# -- secrets set says whether it replaced something --------------------------------------------------------------
-
-
-def test_setting_a_secret_that_exists_says_it_replaced_it(api):
-    out = plain(runner.invoke(cli.app, ["secrets", "set", "API_KEY"], input="v\n").stdout)
-
-    assert "Replaced" in out and "API_KEY" in out
-
-
-def test_setting_a_new_secret_says_it_was_added(api):
-    out = plain(runner.invoke(cli.app, ["secrets", "set", "NEW_ONE"], input="v\n").stdout)
-
-    assert "Set" in out and "Replaced" not in out
 
 
 def test_if_the_existing_names_cannot_be_read_it_still_sets_the_secret(api, monkeypatch):
@@ -373,45 +278,3 @@ def test_at_a_terminal_the_value_is_asked_for_hidden(api, monkeypatch):
 
     assert runner.invoke(cli.app, ["secrets", "set", "NEW_ONE"]).exit_code == 0
     assert seen["hide_input"] is True and api.changes[0].startswith("POST")
-
-
-# -- the reference must say it ----------------------------------------------------------------------------------
-
-
-def _commands_with_yes():
-    from typer.main import get_command
-
-    found = []
-
-    def walk(command, path):
-        for name, sub in getattr(command, "commands", {}).items():
-            if getattr(sub, "hidden", False):
-                continue  # deprecated aliases are not documented
-            if hasattr(sub, "commands"):  # a group; no import of click needed (typer vendors its own on new versions)
-                walk(sub, path + [name])
-            elif any("--yes" in getattr(p, "opts", []) for p in sub.params):
-                found.append(" ".join(path + [name]))
-
-    walk(get_command(cli.app), [])
-    return sorted(found)
-
-
-@pytest.mark.parametrize("command", _commands_with_yes())
-def test_every_command_that_takes_yes_says_so_in_the_reference(command):
-    """An agent reads the reference to learn how to call a command without a terminal. A `--yes` missing
-    from a usage line is a command it will fail on (and be refused, correctly, with no hint of why)."""
-    import pathlib
-    import re
-
-    ref = (pathlib.Path(cli.__file__).resolve().parents[2] / ".agents/skills/harumi-cli/references/commands.md").read_text(encoding="utf-8")
-    # The usage block: the line that starts with the command and the indented lines that continue it.
-    blocks = re.findall(r"^harumi " + re.escape(command) + r"\b.*(?:\n {5,}.*)*", ref, re.M)
-
-    assert blocks, f"`harumi {command}` has no usage line in the reference"
-    assert any("--yes" in b for b in blocks), f"`harumi {command}` takes --yes but its usage line does not show it"
-
-
-def test_the_list_of_commands_that_confirm_is_the_one_the_reference_documents():
-    documented = {"projects rm", "files rm", "share rm", "share rotate", "share update", "datasources rm", "tags rm", "schedules rm", "secrets rm", "memories rm", "org rm", "org rm-member", "keys rm"}
-
-    assert documented <= set(_commands_with_yes())

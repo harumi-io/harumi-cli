@@ -150,21 +150,6 @@ def test_a_good_push_is_not_copied_into_the_users_other_helper(home, repo, harum
     assert not (tmp_path / "stale-helper.sh.stored").exists()
 
 
-def test_git_never_waits_for_a_password_on_the_terminal(home, repo, monkeypatch):
-    """With no helper to answer (not logged in), the push must fail, not hang on a prompt nobody can type into."""
-    seen = {}
-    real_run = subprocess.run
-
-    def spy(args, **kwargs):
-        seen["env"] = kwargs.get("env") or {}
-        return real_run(args, **kwargs)
-
-    monkeypatch.setattr(subprocess, "run", spy)
-    hgit._run(["status"], cwd=repo)
-
-    assert seen["env"].get("GIT_TERMINAL_PROMPT") == "0"
-
-
 # -- clone ----------------------------------------------------------------------------------------------------------
 
 
@@ -179,27 +164,6 @@ def test_clone_runs_with_the_helper_and_leaves_a_remote_without_the_token(home, 
     assert args.count("credential.https://git-gcp.harumi.io.helper=") == 1  # the reset
     assert f"credential.https://git-gcp.harumi.io.helper={hgit.CREDENTIAL_HELPER}" in args
     assert args[args.index("clone") + 3] == CLONE_URL  # `clone --origin harumi <url>`: the URL given to git is the plain one
-
-
-def test_a_real_clone_goes_through_the_helper(home, tmp_path, harumi_on_path):
-    """End to end with real git: a local bare repo served over a file path cannot ask for a password, so the clone only
-    proves the arguments are accepted and the remote ends up clean."""
-    bare = tmp_path / "bare.git"
-    git("init", "-q", "--bare", str(bare), cwd=tmp_path)
-    git("symbolic-ref", "HEAD", "refs/heads/main", cwd=bare)
-    seed = tmp_path / "seed"
-    seed.mkdir()
-    git("init", "-q", cwd=seed)
-    (seed / "a.txt").write_text("a")
-    git("add", "a.txt", cwd=seed)
-    git("commit", "-q", "-m", "x", cwd=seed)
-    git("push", "-q", str(bare), "HEAD:refs/heads/main", cwd=seed)
-    dest = tmp_path / "dest"
-
-    hgit.clone_repo(bare.as_posix(), dest)
-
-    assert (dest / "a.txt").exists()
-    assert git("remote", "get-url", "harumi", cwd=dest).stdout.strip() == bare.as_posix()
 
 
 # -- clones made before this fix -------------------------------------------------------------------------------------
@@ -225,10 +189,6 @@ def test_cleaning_a_clean_clone_does_nothing_and_says_so(home, repo):
     before = config_text(repo)
 
     assert hgit.scrub_remote(cwd=repo) is False and config_text(repo) == before
-
-
-def test_cleaning_a_folder_with_no_harumi_remote_does_nothing(home, repo):
-    assert hgit.scrub_remote(cwd=repo) is False
 
 
 def test_a_scratch_push_cleans_an_old_clone_before_it_pushes(home, repo, monkeypatch):

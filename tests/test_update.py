@@ -7,10 +7,8 @@ import io
 
 import httpx
 import pytest
-from typer.testing import CliRunner
 
-import harumi.cli as cli
-from harumi import changelog, update
+from harumi import update
 
 DAY = 24 * 60 * 60
 
@@ -198,29 +196,6 @@ def test_upgrade_command_matches_how_it_was_installed(monkeypatch, prefix, expec
 
 
 # -- changelog + command ------------------------------------------------------
-
-
-def test_the_bundled_changelog_covers_the_installed_version():
-    versions = [r.version for r in changelog.load()]
-    assert update.__version__ in versions
-    assert all(r.notes for r in changelog.load())
-
-
-def test_changelog_is_newest_first():
-    parsed = [update.parse_version(r.version) for r in changelog.load()]
-    assert parsed == sorted(parsed, reverse=True)
-
-
-def test_whats_new_prints_the_installed_versions_notes_and_all_prints_history():
-    runner = CliRunner()
-    one = runner.invoke(cli.app, ["whats-new"])
-    everything = runner.invoke(cli.app, ["whats-new", "--all"])
-
-    assert one.exit_code == 0, one.output
-    assert f"harumi {update.__version__}" in one.output
-    assert "--all" in one.output
-    assert "harumi 0.10.0" not in one.output
-    assert "harumi 0.10.0" in everything.output
 
 
 @pytest.mark.parametrize(

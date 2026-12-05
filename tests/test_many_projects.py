@@ -104,11 +104,6 @@ def test_an_exact_page_boundary_does_not_loop_or_drop_the_last_project(server):
     assert len(projects) == total == PROJECTS_PAGE_SIZE * 2
 
 
-def test_an_account_with_no_projects_is_fine(server):
-    s = server(0)
-    assert s.client().list_projects_with_total() == ([], 0)
-
-
 def test_a_server_that_ignores_paging_does_not_loop_forever_or_duplicate(server):
     s = server(350, honour_paging=False)
 
@@ -136,11 +131,6 @@ def test_the_page_cap_stops_a_server_that_never_says_stop(server):
     assert calls["n"] == MAX_PROJECT_PAGES
     assert len(projects) == MAX_PROJECT_PAGES * PROJECTS_PAGE_SIZE
     assert total == 10_000_000  # the truth is kept so callers can say "showing N of M"
-
-
-def test_list_projects_still_returns_a_plain_list(server):
-    server(5)
-    assert len(server(5).client().list_projects()) == 5
 
 
 # -- order and age ---------------------------------------------------------------------
@@ -171,37 +161,6 @@ def test_naive_and_aware_timestamps_can_be_sorted_together():
     assert [p.name for p in ordered] == ["aware", "naive"]
 
 
-@pytest.mark.parametrize(
-    ("delta", "expected"),
-    [
-        (timedelta(seconds=5), "just now"),
-        (timedelta(minutes=1), "1 minute ago"),
-        (timedelta(minutes=45), "45 minutes ago"),
-        (timedelta(hours=1), "1 hour ago"),
-        (timedelta(hours=5), "5 hours ago"),
-        (timedelta(days=1), "1 day ago"),
-        (timedelta(days=12), "12 days ago"),
-        (timedelta(days=45), "1 month ago"),
-        (timedelta(days=200), "6 months ago"),
-        (timedelta(days=400), "1 year ago"),
-        (timedelta(days=1000), "2 years ago"),
-        (timedelta(seconds=-30), "just now"),  # a clock slightly ahead of the server's
-    ],
-)
-def test_age_reads_naturally(monkeypatch, delta, expected):
-    class Frozen(datetime):
-        @classmethod
-        def now(cls, tz=None):
-            return NOW
-
-    monkeypatch.setattr(cli, "datetime", Frozen)
-    assert cli._ago(NOW - delta) == expected
-
-
-def test_no_timestamp_means_no_age():
-    assert cli._ago(None) == ""
-
-
 # -- projects list -------------------------------------------------------------------------
 
 
@@ -229,31 +188,6 @@ def test_projects_list_limit_says_how_many_were_left_out(server):
     assert "Drop --limit" in result.output
 
 
-def test_projects_list_admits_it_when_the_server_has_more_than_could_be_fetched(server):
-    server(30, total_override=500)
-
-    result = runner.invoke(cli.app, ["projects", "list"])
-
-    flat = " ".join(result.output.split())  # the terminal may wrap the line
-    assert "Showing 30 of 500" in flat
-    assert "could not be fetched" in flat
-
-
-def test_the_workspace_column_appears_only_when_projects_span_workspaces(server, monkeypatch):
-    s = server(0)
-    s.rows = [_row(1, customer_id=None), _row(2, customer_id="org-a"), _row(3, customer_id="org-a")]
-    monkeypatch.setattr(cli, "_workspace_names", lambda client: {"org-a": "Acme Corp"})
-
-    mixed = runner.invoke(cli.app, ["projects", "list"])
-
-    assert "workspace" in mixed.output
-    assert "Acme Corp" in mixed.output and "Personal" in mixed.output
-
-    s.rows = [_row(2, customer_id="org-a"), _row(3, customer_id="org-a")]
-    one = runner.invoke(cli.app, ["projects", "list"])
-    assert "workspace" not in one.output
-
-
 # -- the picker ------------------------------------------------------------------------------
 
 
@@ -275,31 +209,6 @@ def test_the_picker_offers_every_project_most_recent_first(server, monkeypatch):
     assert options[0].value == "proj-0450"  # newest activity first
     assert "proj-0450" in options[0].hint
     assert " ago" in options[0].hint  # how recently it was touched
-
-
-def test_a_project_beyond_the_old_first_hundred_can_now_be_chosen(server, monkeypatch):
-    server(250)
-    monkeypatch.setattr(interactive, "is_interactive", lambda *a, **k: True)
-    monkeypatch.setattr(interactive, "select", lambda msg, options, **k: "proj-0042")
-    chosen = {}
-    monkeypatch.setattr(
-        cli, "_clone_and_bind", lambda project, repo, dest, **_owner: chosen.setdefault("p", project)
-    )
-
-    class Repo:
-        pass
-
-    # Only what is under test: the id reaches the clone step.
-    s = server(250)
-    monkeypatch.setattr(s.client().__class__, "get_project_repo", lambda self, pid: Repo())
-    monkeypatch.setattr(
-        s.client().__class__, "get_project", lambda self, pid: Project(id=pid, name="Forty-two")
-    )
-
-    result = runner.invoke(cli.app, ["clone"])
-
-    assert result.exit_code == 0, result.output
-    assert chosen["p"] == "proj-0042"
 
 
 # -- runs ------------------------------------------------------------------------------------
@@ -349,24 +258,6 @@ def test_runs_list_all_shows_every_run(runs):
     assert "Showing" not in result.output
 
 
-def test_runs_list_limit_is_respected(runs):
-    runs(40)
-
-    result = runner.invoke(cli.app, ["runs", "list", "--project", "p", "-n", "5"])
-
-    assert result.output.count("run-") == 5
-    assert "Showing the latest 5 of 40" in result.output
-
-
-def test_a_short_runs_list_prints_no_footer(runs):
-    runs(3)
-
-    result = runner.invoke(cli.app, ["runs", "list", "--project", "p"])
-
-    assert result.output.count("run-") == 3
-    assert "Showing" not in result.output
-
-
 def test_projects_list_orders_by_activity_not_by_the_servers_creation_order(server):
     """The server hands back creation order. A project created long ago but
     updated today has to jump the queue, in the printed table itself."""
@@ -383,18 +274,6 @@ def test_projects_list_orders_by_activity_not_by_the_servers_creation_order(serv
     assert positions == sorted(positions), "expected proj-0001, then proj-0003, then proj-0002"
 
 
-def test_the_picker_orders_by_activity_too(server, monkeypatch):
-    s = server(0)
-    s.rows = [_row(2, updated_at=(NOW - timedelta(days=5)).isoformat()), _row(1, updated_at=NOW.isoformat())]
-    seen = {}
-    monkeypatch.setattr(interactive, "is_interactive", lambda *a, **k: True)
-    monkeypatch.setattr(interactive, "select", lambda msg, options, **k: seen.setdefault("o", options) and None)
-
-    runner.invoke(cli.app, ["clone"])
-
-    assert [o.value for o in seen["o"]] == ["proj-0001", "proj-0002"]
-
-
 # -- review findings -------------------------------------------------------------------------------------
 
 
@@ -408,12 +287,6 @@ def test_limit_and_all_together_are_refused_even_when_limit_equals_the_default(r
         assert result.exit_code == 1, args
         assert "mutually exclusive" in result.output
         assert "run-" not in result.output
-
-
-def test_runs_list_still_shows_25_by_default_and_all_with_all(runs):
-    runs(60)
-    assert runner.invoke(cli.app, ["runs", "list", "--project", "p"]).output.count("run-") == 25
-    assert runner.invoke(cli.app, ["runs", "list", "--project", "p", "--all"]).output.count("run-") == 60
 
 
 def test_workspace_names_come_from_the_api_the_projects_came_from(monkeypatch):
@@ -449,9 +322,3 @@ def test_workspace_names_come_from_the_api_the_projects_came_from(monkeypatch):
     assert any(p.endswith("/users/organizations") for p in chosen), "never looked the organization up"
     assert "ChosenCo" in result.output and "DefaultCo" not in result.output
 
-
-def test_a_clock_slightly_ahead_of_the_server_does_not_print_a_negative_age():
-    from datetime import datetime, timedelta, timezone
-
-    assert cli._ago(datetime.now(timezone.utc) + timedelta(seconds=30)) == "just now"
-    assert cli._ago(datetime.now(timezone.utc) - timedelta(seconds=59)) == "just now"

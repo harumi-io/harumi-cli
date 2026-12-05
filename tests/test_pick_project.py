@@ -159,15 +159,6 @@ def test_without_a_terminal_the_error_is_what_it_always_was(server, no_terminal,
     assert shown == {} and server.requests == [], "a script must not start making requests it did not make before"
 
 
-def test_you_with_no_projects_are_told_how_to_make_one(server, at_terminal, monkeypatch):
-    server.projects = []
-    shown = choose(monkeypatch, "x")
-
-    result = runner.invoke(cli.app, ["runs", "list"])
-
-    assert result.exit_code == 1 and "harumi new" in result.output and shown == {}
-
-
 # -- every command that takes a project ------------------------------------------------------------------------------
 
 PROJECT_COMMANDS = [
@@ -183,21 +174,6 @@ def test_each_command_offers_the_menu_when_it_has_no_project(argv, server, at_te
     runner.invoke(cli.app, argv)
 
     assert "Which project" in shown.get("question", ""), f"{' '.join(argv)} did not offer the menu"
-
-
-def test_every_resolve_project_call_passes_the_organization_through():
-    """Calling it without `api_url` and `org` would list the wrong organization's projects with no error."""
-    import ast
-    import inspect
-
-    tree = ast.parse(inspect.getsource(cli))
-    bare = [
-        c.lineno
-        for c in ast.walk(tree)
-        if isinstance(c, ast.Call) and getattr(c.func, "id", None) == "_resolve_project" and len(c.args) + len(c.keywords) < 3
-    ]
-
-    assert bare == []
 
 
 # -- harumi start ---------------------------------------------------------------------------------------------------

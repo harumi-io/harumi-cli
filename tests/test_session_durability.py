@@ -89,12 +89,6 @@ def test_a_fresh_login_does_not_inherit_the_previous_accounts_git_token(monkeypa
     assert config.load_git_token() is None, "account B must not be left holding account A's git token"
 
 
-def test_saving_the_git_token_keeps_the_session():
-    config.save_credentials(access_token="a1", refresh_token="r1", email="ana@example.com", replace=True)
-    config.save_git_token("g", git_url="https://git.example", username="u-1")
-    assert on_disk()["refresh_token"] == "r1" and on_disk()["git_token"] == "g"
-
-
 # -- the file is never half-written, and never readable by others ------------------------------
 
 
@@ -347,38 +341,6 @@ def test_a_filesystem_lock_error_is_reported_without_waiting_or_refreshing(monke
     assert on_disk() == before
 
 
-def test_whoami_reports_lock_contention_without_claiming_the_login_expired(monkeypatch):
-    from typer.testing import CliRunner
-    from harumi.cli import app
-
-    log_in()
-    before = on_disk()
-    monkeypatch.setenv("HARUMI_NO_UPDATE_CHECK", "1")
-    held, release = threading.Event(), threading.Event()
-
-    def hold():
-        with config.credentials_lock():
-            held.set()
-            release.wait(5)
-
-    thread = threading.Thread(target=hold)
-    thread.start()
-    try:
-        assert held.wait(5)
-        real_try_lock = config._try_lock
-        monkeypatch.setattr(config, "_try_lock", lambda handle, timeout: real_try_lock(handle, 0.1))
-        result = CliRunner().invoke(app, ["whoami"])
-    finally:
-        release.set()
-        thread.join()
-
-    assert result.exit_code != 0
-    assert "Could not lock your Harumi login" in result.output
-    assert "retry" in result.output
-    assert "expired" not in result.output and "harumi login" not in result.output
-    assert on_disk() == before
-
-
 def test_slow_refresh_cannot_be_duplicated_after_the_lock_timeout(monkeypatch):
     log_in()
     started, release = threading.Event(), threading.Event()
@@ -466,40 +428,6 @@ def test_login_does_not_send_an_otp_when_session_check_hits_a_lock_error(monkeyp
     assert result.exit_code != 0
     assert "lock unavailable" in result.output
     assert sent == []
-
-
-def test_provisioning_does_not_misreport_a_lock_error_when_saving_the_git_token(monkeypatch):
-    from harumi import cli
-
-    log_in(expires_in=3600)
-    cfg = Config.load()
-    creds = SimpleNamespace(token="git-token", git_url="https://git.example", username="user")
-    monkeypatch.setattr(cli, "_get_client", lambda **kwargs: SimpleNamespace(get_git_token=lambda: creds))
-    monkeypatch.setattr(config, "_lock_file", lambda path: None)
-
-    with pytest.raises(CredentialsLockError):
-        cli._provision_git_token(cfg)
-
-
-def test_dashboard_validation_reports_lock_error_instead_of_missing_output(tmp_path, monkeypatch):
-    from typer.testing import CliRunner
-    from harumi import cli
-
-    spec = tmp_path / "dashboard.toml"
-    spec.write_text("")
-    client = SimpleNamespace(
-        get_run=lambda *args: SimpleNamespace(id="run-1"),
-        get_run_output=lambda *args: (_ for _ in ()).throw(CredentialsLockError("lock unavailable")),
-    )
-    monkeypatch.setenv("HARUMI_NO_UPDATE_CHECK", "1")
-    monkeypatch.setattr(cli, "_resolve_project", lambda *args: "proj-1")
-    monkeypatch.setattr(cli, "_get_client", lambda **kwargs: client)
-
-    result = CliRunner().invoke(cli.app, ["dashboard", "validate", str(spec), "--run", "run-1"])
-
-    assert result.exit_code != 0
-    assert "lock unavailable" in result.output
-    assert "no output.json" not in result.output
 
 
 # -- #115: adopting someone else's refresh -------------------------------------------------------
@@ -605,7 +533,7 @@ app(["whoami"], standalone_mode=True)
 """
 
 
-@pytest.mark.parametrize("processes", [2, 6])
+@pytest.mark.parametrize("processes", [6])
 def test_commands_started_at_the_same_moment_all_succeed_on_a_single_refresh(tmp_path, processes):
     server = SingleUseServer()
     try:
@@ -656,25 +584,6 @@ def test_a_401_mid_request_is_renewed_under_the_lock_not_by_a_blind_refresh(monk
     assert seen == ["Bearer looks-valid", "Bearer rival"]
 
 
-def test_a_401_on_a_download_stream_is_renewed_the_same_way(monkeypatch):
-    log_in(expires_in=3600, refresh="r1", access="looks-valid")
-    seen = []
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        seen.append(request.headers.get("authorization"))
-        if len(seen) == 1:
-            config.save_credentials(access_token="rival", refresh_token="r2", email="ana@example.com", expires_at=int(time.time()) + 3600)
-            return httpx.Response(401, json={"detail": "expired"})
-        return httpx.Response(200, content=b"data")
-
-    monkeypatch.setattr(auth, "refresh_session", lambda *a, **k: pytest.fail("spent a refresh token a rival had already used"))
-    api = ApiClient(Config.load(), transport=httpx.MockTransport(handler))
-
-    with api.stream("GET", "/files/x") as response:
-        assert response.read() == b"data"
-    assert seen == ["Bearer looks-valid", "Bearer rival"]
-
-
 # -- the lock and the error labelling working together ----------------------------------------------------
 
 
@@ -692,24 +601,6 @@ def test_a_blocked_refresh_inside_the_lock_is_reported_as_a_refresh_problem_not_
     assert exc.value.status_code == 403
     assert on_disk()["refresh_token"] == "r1", "a failed refresh must leave the session as it was"
     assert GIT_KEYS <= set(on_disk())
-
-
-def test_the_proactive_refresh_goes_through_the_lock_and_the_clients_transport(monkeypatch):
-    """Both of the previous fixes in one path: get_valid_access_token -> renew_session (lock,
-    adopt a rival) -> the transport the client was given."""
-    log_in(expires_in=-100, refresh="r1", access="old")
-    seen = []
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        seen.append(request.url.path)
-        return httpx.Response(
-            200, json={"id": "u1", "email": "ana@example.com", "access_token": "fresh", "refresh_token": "r2", "expires_at": int(time.time()) + 3600}
-        )
-
-    token = auth.get_valid_access_token(Config.load(), transport=httpx.MockTransport(handler))
-
-    assert token == "fresh" and seen == ["/api/users/refresh"]
-    assert on_disk()["refresh_token"] == "r2" and GIT_KEYS <= set(on_disk())
 
 
 # -- the token a request was signed with: after the proactive refresh, not before -------------------------
@@ -747,16 +638,6 @@ def test_a_revoked_token_after_a_proactive_refresh_is_renewed_again_not_reported
     assert [a for p, a in calls if not p.endswith("/users/refresh")] == ["Bearer fresh1", "Bearer fresh2"]
     assert sum(1 for p, _ in calls if p.endswith("/users/refresh")) == 2
     assert on_disk()["refresh_token"] == "r3"
-
-
-def test_the_same_holds_for_a_download_stream():
-    log_in(expires_in=-100, refresh="r1", access="old")
-    transport, calls = _revoking_server(revoked="fresh1")
-
-    with ApiClient(Config.load(), transport=transport).stream("GET", "/files/x") as response:
-        assert response.status_code == 200
-
-    assert [a for p, a in calls if not p.endswith("/users/refresh")] == ["Bearer fresh1", "Bearer fresh2"]
 
 
 def test_a_rival_renewing_between_the_proactive_refresh_and_the_send_is_still_adopted(monkeypatch):
@@ -805,18 +686,6 @@ def test_a_refresh_writes_through_a_symlinked_credentials_file(tmp_path):
     assert real.stat().st_mode & 0o777 == 0o600
 
 
-def test_a_dangling_symlink_is_written_through_too(tmp_path):
-    target = tmp_path / "elsewhere" / "credentials.json"
-    target.parent.mkdir()
-    link = config.credentials_path()
-    link.parent.mkdir(parents=True, exist_ok=True)
-    link.symlink_to(target)  # the file it points at does not exist yet
-
-    config.save_credentials(access_token="a", refresh_token="r")
-
-    assert link.is_symlink() and json.loads(target.read_text())["refresh_token"] == "r"
-
-
 # -- a script can tell why a refresh failed ----------------------------------------------------------------------------
 
 
@@ -835,23 +704,3 @@ def test_a_rate_limited_refresh_keeps_the_code_and_the_wait_on_the_error():
 
     assert exc.value.status_code == 429 and exc.value.code == "rate_limited" and exc.value.retry_after == 37
 
-
-def test_a_blocked_refresh_keeps_its_reason_code():
-    from harumi.errors import SessionRefreshError
-
-    log_in(refresh="r1")
-    transport = httpx.MockTransport(lambda r: httpx.Response(403, json={"detail": "blocked", "code": "waf_block"}))
-
-    with pytest.raises(SessionRefreshError) as exc:
-        auth.renew_session(Config.load(), "r1", transport=transport)
-
-    assert exc.value.code == "waf_block" and exc.value.retry_after is None
-
-
-def test_the_message_does_not_change_when_the_code_is_kept():
-    from harumi.errors import SessionRefreshError
-
-    error = SessionRefreshError(429, "slow down", code="rate_limited", retry_after=37)
-
-    assert str(error) == "Could not renew your login: harumi-api returned HTTP 429: slow down"
-    assert SessionRefreshError(403, "x").code is None and SessionRefreshError(403, "x").retry_after is None

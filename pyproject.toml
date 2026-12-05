@@ -48,7 +48,7 @@ dependencies = [
     "questionary>=2.1",
     # `tomllib` joined the standard library in 3.11; below that, dashboard.py imports this instead. It was
     # imported without being declared, so a clean install on Python 3.9 died at startup (CI never saw it: the
-    # dev extras bring tomli in on 3.9 through pytest). Guarded by tests/test_declared_dependencies.py.
+    # dev extras bring tomli in on 3.9 through pytest).
     "tomli>=2.0; python_version < '3.11'",
 ]
 
@@ -66,6 +66,7 @@ dev = [
     "pytest>=8.0",
     "pytest-asyncio>=0.23",
     "pytest-timeout>=2.3",
+    "pytest-xdist>=3.5",
 ]
 
 [tool.hatch.version]

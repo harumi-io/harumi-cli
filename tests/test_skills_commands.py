@@ -125,38 +125,6 @@ def test_library_json_never_publishes_a_skills_content(library):
 # -- skills library: the table ------------------------------------------------------------------------------------------
 
 
-def test_library_table_shows_text_as_stored(library):
-    library["presets"].append({"slug": "odd", "name": "Odd [/x] name", "description": "see [link](url) and [case-1]", "category": "[bold]c[/bold]", "tags": [], "version": 1})
-
-    result = runner.invoke(cli.app, ["skills", "library"])
-
-    assert result.exit_code == 0, result.stderr
-    out = result.stdout
-    assert "Odd [/x] name" in out and "[case-1]" in out and "[bold]c[/bold]" in out
-
-
-def test_library_table_does_not_cut_a_slug_at_a_narrow_width(library, monkeypatch):
-    monkeypatch.setattr(cli.console, "_width", 50)
-    monkeypatch.setattr(cli.console, "_height", 40)
-
-    result = runner.invoke(cli.app, ["skills", "library"])
-
-    assert "routing-basics" in result.stdout and "data-cleaning" in result.stdout
-
-
-def test_a_nothing_found_sentence_says_what_to_try(library):
-    result = runner.invoke(cli.app, ["skills", "library", "--category", "nope"])
-
-    assert result.exit_code == 0
-    assert "No skills found" in result.stdout and "harumi skills library" in result.stdout
-
-
-def test_a_category_with_no_match_lists_the_categories_that_exist(library):
-    result = runner.invoke(cli.app, ["skills", "library", "--category", "nope"])
-
-    assert "data" in result.stdout and "optimization" in result.stdout
-
-
 # -- skills add: the messages around the install ------------------------------------------------------------------------------
 
 
@@ -168,18 +136,6 @@ def test_adding_a_skill_that_does_not_exist_points_at_the_library(library, tmp_p
     assert result.exit_code == 1
     assert "routing-basic" in result.stderr and "harumi skills library" in result.stderr
     assert "HTTP 404" not in result.stderr
-
-
-def test_a_misspelt_slug_suggests_the_nearest_one(library, tmp_path):
-    result = in_dir(make_project(tmp_path), ["skills", "add", "routing-basic"])
-
-    assert "routing-basics" in result.stderr
-
-
-def test_a_slug_nothing_like_any_gets_no_invented_suggestion(library, tmp_path):
-    result = in_dir(make_project(tmp_path), ["skills", "add", "zzzzzz"])
-
-    assert "Did you mean" not in result.stderr and "harumi skills library" in result.stderr
 
 
 def test_a_wrong_slug_writes_nothing(library, tmp_path):
@@ -197,31 +153,6 @@ def test_a_server_error_is_not_called_a_missing_skill(library, tmp_path):
     result = in_dir(make_project(tmp_path), ["skills", "add", "routing-basics"])
 
     assert result.exit_code == 1 and "boom" in result.stderr and "harumi skills library" not in result.stderr
-
-
-def installed_line(stdout: str) -> str:
-    """The "Installed ... at <path>." sentence, joined: it is the first thing printed and ends at the full stop
-    before the next sentence. The command line below it also names the folder, so asserting on all of the output
-    would be satisfied by the wrong line."""
-    flat = re.sub(r"\s*\n\s*", " ", stdout)
-    return flat.split("Commit and push")[0]
-
-
-def test_the_install_message_survives_brackets_in_the_folder_and_the_preset_name(library, tmp_path):
-    library["presets"].append({"slug": "odd", "name": "Odd [/x] name", "description": "d", "category": "c", "tags": [], "version": 1})
-    project = make_project(tmp_path, "route [v2]")
-
-    result = in_dir(project, ["skills", "add", "odd"])
-
-    assert result.exit_code == 0, result.stderr
-    line = installed_line(result.stdout)
-    assert "Odd [/x] name" in line and "route [v2]" in line
-
-
-def test_a_folder_that_looks_like_markup_is_shown_as_it_is(library, tmp_path):
-    result = in_dir(make_project(tmp_path, "[bold]x[/bold]"), ["skills", "add", "gurobi-tips"])
-
-    assert result.exit_code == 0 and "[bold]x[/bold]" in installed_line(result.stdout)
 
 
 def test_the_printed_git_command_actually_stages_the_skill_from_a_subfolder(library, tmp_path):
@@ -243,15 +174,3 @@ def test_the_printed_git_command_actually_stages_the_skill_from_a_subfolder(libr
     assert ran.returncode == 0, ran.stderr
     assert "skills/gurobi-tips/SKILL.md" in staged
 
-
-def test_dashboard_validate_prints_a_file_name_with_brackets_as_it_is(tmp_path):
-    """`dashboard/[v2].toml` printed as `dashboard/.toml`: the file looked missing. Found while walking the other
-    commands that print a name somebody else chose."""
-    folder = tmp_path / "dashboard"
-    folder.mkdir()
-    (folder / "[v2].toml").write_text('[[widget]]\ntype = "metric"\nlabel = "x"\n')
-    (folder / "ok.toml").write_text('[[widget]]\ntype = "metric"\nlabel = "x"\n')
-
-    result = in_dir(tmp_path, ["dashboard", "validate"])
-
-    assert "dashboard/[v2].toml" in result.stdout and "dashboard/.toml" not in result.stdout

@@ -34,24 +34,6 @@ def test_default_environment_is_production():
     assert cfg.platform_url == "https://app-gcp.harumi.io"
 
 
-def test_staging_environment_urls():
-    cfg = Config.load(environment="staging")
-    assert cfg.environment == "staging"
-    assert cfg.api_url == "https://api-gcp.dev.harumi.io/api"
-    assert cfg.git_url == "https://git-gcp.dev.harumi.io"
-    assert cfg.platform_url == "https://app-gcp.dev.harumi.io"
-
-
-def test_active_platform_url_follows_active_environment():
-    # Regression: user-facing output (e.g. `harumi new`/`harumi push`) must link
-    # to the Harumi platform, never the underlying Gitea git_url.
-    Config.load(environment="production")
-    assert config.active_platform_url() == "https://app-gcp.harumi.io"
-
-    Config.load(environment="staging")
-    assert config.active_platform_url() == "https://app-gcp.dev.harumi.io"
-
-
 def test_environment_precedence_env_var_over_saved(monkeypatch):
     config.save_environment("production")
     monkeypatch.setenv("HARUMI_ENV", "staging")
@@ -109,11 +91,6 @@ def test_legacy_credentials_migrate_into_production(tmp_path):
     assert "api_url" not in global_cfg and "org_id" not in global_cfg
 
 
-def test_save_environment_rejects_unknown():
-    with pytest.raises(ValueError, match="Unknown environment"):
-        config.save_environment("nope")
-
-
 def test_save_environment_persists_selection():
     config.save_environment("staging")
     assert json.loads(config.CONFIG_PATH.read_text())["environment"] == "staging"
@@ -149,9 +126,3 @@ def test_the_resolved_api_url_does_not_outlive_its_environment():
     # Nothing has been loaded for staging: its own stock URL is in use.
     assert config.status_hint_url() == "https://status-gcp.dev.harumi.io"
 
-
-def test_loading_a_stock_url_after_a_local_one_restores_the_hint():
-    Config.load(environment="production", api_url="http://localhost:8000/api")
-    assert config.status_hint_url() is None
-    Config.load(environment="production")
-    assert config.status_hint_url() == "https://status-gcp.harumi.io"

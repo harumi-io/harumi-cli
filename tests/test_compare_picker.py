@@ -12,7 +12,6 @@ import json
 
 import httpx
 import pytest
-from typer.main import get_command
 from typer.testing import CliRunner
 
 from harumi import cli, config, interactive
@@ -136,16 +135,6 @@ def test_only_runs_with_something_to_compare_are_offered(server, at_terminal, mo
     assert "run-0" not in offered["baseline"] and "run-f" not in offered["baseline"]
 
 
-def test_only_the_latest_25_are_offered_like_runs_list(server, at_terminal, monkeypatch):
-    # The API returns newest first, and so does the picker.
-    server.runs = [run_row(f"run-{i:02d}", when=f"2026-09-{i + 1:02d}T12:00:00Z") for i in reversed(range(30))]
-    offered = choose(monkeypatch, "run-29", ["run-28"])
-
-    runner.invoke(cli.app, ["compare", "--project", P])
-
-    assert len(offered["baseline"]) == 25 and offered["baseline"][0] == "run-29"
-
-
 def test_backing_out_of_either_menu_compares_nothing(server, at_terminal, monkeypatch):
     choose(monkeypatch, None, None)
     assert runner.invoke(cli.app, ["compare", "--project", P]).exit_code == 0
@@ -188,26 +177,6 @@ def test_ids_on_the_command_line_never_open_a_menu(server, at_terminal, monkeypa
 # -- when it cannot go ahead --------------------------------------------------------------------------------
 
 
-def test_one_id_says_where_ids_come_from(server, no_terminal):
-    result = runner.invoke(cli.app, ["compare", "run-1", "--project", P])
-
-    out = plain(result.output)
-    assert result.exit_code == 1
-    assert "2 to 4" in out and "harumi runs list" in out and "pick" in out
-
-
-def test_a_repeated_id_says_so_and_where_ids_come_from(server, no_terminal):
-    out = plain(runner.invoke(cli.app, ["compare", "run-1", "run-1", "--project", P]).output)
-
-    assert "more than once" in out and "harumi runs list" in out
-
-
-def test_too_many_ids_says_the_limit(server, no_terminal):
-    out = plain(runner.invoke(cli.app, ["compare", "a", "b", "c", "d", "e", "--project", P]).output)
-
-    assert "at most 4" in out and "harumi runs list" in out
-
-
 def test_an_unknown_run_says_which_command_lists_the_real_ones(server):
     server.status = 404
 
@@ -218,40 +187,6 @@ def test_an_unknown_run_says_which_command_lists_the_real_ones(server):
 
 
 # -- what it prints -----------------------------------------------------------------------------------------
-
-
-def test_the_help_shows_the_kpi_table_name_that_rich_used_to_swallow():
-    out = plain(runner.invoke(cli.app, ["compare", "--help"]).output)
-
-    assert "[[output.kpi]]" in out and "declarations in harumi.toml" in out
-
-
-def test_no_kpis_says_how_to_declare_them(server):
-    bare = copy.deepcopy(COMPARISON)
-    bare.update(kpis=[], winner_run_id=None, no_winner_reason="no KPI is marked primary")
-    server.comparison = bare
-
-    out = plain(runner.invoke(cli.app, ["compare", "run-1", "run-2", "--project", P]).output)
-
-    assert "[[output.kpi]]" in out and "harumi.toml" in out
-    assert "no KPI is marked primary" not in out  # the table is empty; that reason would mislead
-
-
-def test_a_winner_names_the_command_that_gets_its_files(server):
-    out = plain(runner.invoke(cli.app, ["compare", "run-1", "run-2", "--project", P]).output)
-
-    assert "Winner: v2" in out and "harumi runs download run-2" in out
-
-
-def test_json_output_is_untouched_by_all_of_this(server, no_terminal):
-    """Everything the API sent is still there, unchanged; the only addition is that a column field the API left out
-    (`source`) is now an explicit null instead of missing, so a script can index it without a KeyError."""
-    result = runner.invoke(cli.app, ["compare", "run-1", "run-2", "--project", P, "--json"])
-
-    expected = copy.deepcopy(COMPARISON)
-    for column in expected["columns"]:
-        column.setdefault("source", None)
-    assert json.loads(result.output) == expected
 
 
 def test_json_has_exactly_the_documented_fields(server, no_terminal):
@@ -283,14 +218,6 @@ def test_a_field_the_api_adds_later_does_not_reach_a_script(server, no_terminal)
         assert leaked not in result.output
 
 
-def test_json_keeps_the_values_and_the_winner_as_the_api_sent_them(server, no_terminal):
-    out = json.loads(runner.invoke(cli.app, ["compare", "run-1", "run-2", "--project", P, "--json"]).output)
-
-    assert out["winner_run_id"] == "run-2"
-    assert out["kpis"][0]["values"] == [100, 80] and out["kpis"][0]["deltas"] == [None, -20]
-    assert out["fairness"] == {"verdict": "same", "files": []}
-
-
 # -- the arguments are checked before anything else is needed ----------------------------------------------
 
 
@@ -309,13 +236,6 @@ def test_wrong_arguments_are_reported_before_asking_for_a_project_or_a_login(ids
     assert result.exit_code == 1 and said in plain(result.output), result.output
 
 
-def test_the_picker_still_needs_the_project_and_the_client(server, no_terminal):
-    """Only the no-argument path reaches for them first; it has to, to list the runs."""
-    result = runner.invoke(cli.app, ["compare", "--project", P])
-
-    assert result.exit_code == 1 and "Pass it with" in result.output and server.compared == []
-
-
 # -- the picker does not trust the API's ordering ----------------------------------------------------------
 
 
@@ -329,11 +249,3 @@ def test_the_latest_runs_are_chosen_by_date_not_by_the_order_they_arrived_in(ser
     assert len(offered["baseline"]) == 25
     assert offered["baseline"][0] == "run-29" and offered["baseline"][-1] == "run-05"  # the newest 25, newest first
 
-
-def test_a_run_with_no_date_sorts_last_not_first(server, at_terminal, monkeypatch):
-    server.runs = [{**run_row("run-old", when="2026-01-01T00:00:00Z")}, {"id": "run-undated", "project_id": P, "status": "completed"}, run_row("run-new", when="2026-10-01T00:00:00Z")]
-    offered = choose(monkeypatch, "run-new", ["run-old"])
-
-    runner.invoke(cli.app, ["compare", "--project", P])
-
-    assert offered["baseline"] == ["run-new", "run-old", "run-undated"]

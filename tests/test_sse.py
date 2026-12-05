@@ -55,19 +55,6 @@ def test_sse_stream_buffer_handles_partial_chunks():
     assert events_second[0].data["text"] == "chunked"
 
 
-def test_sse_stream_buffer_across_many_small_chunks():
-    buffer = SSEStreamBuffer()
-    full = _frame("stream", {"name": "stdout", "text": "a"}) + _frame(
-        "execution_complete", {"execution_time_ms": 5}
-    )
-
-    collected = []
-    for i in range(0, len(full), 3):
-        collected.extend(buffer.feed(full[i : i + 3]))
-
-    assert [e.type for e in collected] == ["stream", "execution_complete"]
-
-
 def test_aggregate_events_success():
     events = list(
         iter_sse_events(
@@ -124,18 +111,6 @@ def test_aggregate_events_result_and_fs_change():
     assert result.results == [{"text/plain": "42", "image/png": "abc123"}]
     assert "42" in result.stdout
     assert result.fs_changes == [{"event_type": "created", "path": "out.csv"}]
-
-
-def test_aggregate_events_on_event_callback_invoked_for_each_event():
-    events = list(
-        iter_sse_events(
-            _frame("stream", {"name": "stdout", "text": "one"})
-            + _frame("stream", {"name": "stdout", "text": "two"})
-        )
-    )
-    seen = []
-    aggregate_events(events, on_event=lambda e: seen.append(e.type))
-    assert seen == ["stream", "stream"]
 
 
 def test_aggregate_events_truncates_long_output():

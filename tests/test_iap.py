@@ -69,18 +69,6 @@ def test_an_expiring_token_is_made_again(fake_gcloud, monkeypatch):
     assert len(fake_gcloud) == 4
 
 
-def test_without_a_gcloud_account_the_error_says_to_log_in(monkeypatch):
-    monkeypatch.setattr(iap.subprocess, "run", lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0, stdout="\n", stderr=""))
-    with pytest.raises(iap.HarumiError, match="gcloud auth login"):
-        iap.headers("https://api-gcp.dev.harumi.io/api")
-
-
-def test_without_gcloud_the_error_says_what_to_install(monkeypatch):
-    monkeypatch.setattr(iap.shutil, "which", lambda name: None)
-    with pytest.raises(iap.HarumiError, match="gcloud"):
-        iap.headers("https://api-gcp.dev.harumi.io/api")
-
-
 def test_git_gets_the_header_through_the_environment_and_keeps_what_the_user_set():
     env = iap.git_env("https://git-gcp.dev.harumi.io/org/repo.git", {"GIT_CONFIG_COUNT": "1"})
 
@@ -146,13 +134,6 @@ def test_an_iap_rejection_is_not_read_as_an_expired_login_and_drops_the_cached_t
     assert "api-gcp.dev.harumi.io" not in iap._cache
 
 
-def test_an_iap_rejection_of_a_streamed_download_says_iap(monkeypatch):
-    monkeypatch.setattr("harumi.auth.signing_session", lambda *a, **k: ("login-token", "refresh"))
-    with pytest.raises(iap.HarumiError, match="Google IAP refused"):
-        with ApiClient(staging_config(), transport=httpx.MockTransport(lambda r: IAP_401)).stream("GET", "/files/x"):
-            pass
-
-
 def test_an_iap_rejection_of_the_session_renewal_is_not_a_logout():
     with pytest.raises(iap.HarumiError, match="Google IAP refused") as caught:
         auth.refresh_session(staging_config(), "r", transport=httpx.MockTransport(lambda r: IAP_401))
@@ -169,12 +150,3 @@ def test_a_harumi_api_401_on_staging_still_renews_the_session(monkeypatch):
 
     assert renewed == [1]
 
-
-def test_gcloud_is_found_the_way_windows_names_it(monkeypatch):
-    ran = []
-    monkeypatch.setattr(iap.shutil, "which", lambda name: r"C:\SDK\bin\gcloud.cmd")
-    monkeypatch.setattr(iap.subprocess, "run", lambda cmd, **kw: ran.append(cmd) or subprocess.CompletedProcess(cmd, 0, stdout="x", stderr=""))
-
-    iap._gcloud("version")
-
-    assert ran == [[r"C:\SDK\bin\gcloud.cmd", "version"]]

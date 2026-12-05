@@ -175,3 +175,21 @@ gh issue edit <n> --parent <parent-number-or-url>   # attach an existing issue
   closed as "not planned" counts as closed. Add the last piece to the parent before you close the
   second-to-last one: a parent that has only closed pieces is closed at once.
 - `harumi-cli` is public, so it carries an inline copy of the shared close-completed-parent workflow instead of calling it. Keep both in sync.
+
+## Tests
+
+Write a test only where a regression would hurt: tokens never reaching another host, session
+refresh, destructive-action confirmations, command grammar and exit codes, `--json` shapes and the
+library surface, the dashboard SQL guard, run inputs and outputs, uploads, and parsers. One or two
+cases per branch that matters, not every input.
+
+Do not write tests that:
+
+- pin help text, hints, error or onboarding wording, or readable-output formatting;
+- re-state files (version bumps, dependency lists, skill docs, `cli-surface.json` beyond the one
+  command-tree check);
+- only check that a mock received what the code passed it;
+- guard a scenario nothing triggers today, or that a removed thing stays removed.
+
+A bug fix gets a regression test only when the logic is non-obvious. Keep the suite offline and
+under the 3.9 smoke subset named in `.github/workflows/ci.yml`.

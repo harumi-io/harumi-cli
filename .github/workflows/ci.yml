@@ -43,7 +43,7 @@ jobs:
         run: python -m compileall -q src
 
       - name: Test
-        run: pytest -q
+        run: pytest -q -n auto
 
   # Installs the BUILT wheel into a venv with nothing else and checks `harumi` starts, on both ends of the
   # supported range. The jobs above install the dev extras, and pytest brings `tomli` in on 3.9, which hid for a
@@ -115,7 +115,7 @@ jobs:
 
       - name: Test (full suite)
         if: github.event_name != 'pull_request'
-        run: pytest -q
+        run: pytest -q -n auto
 
   staging-build:
     name: Build staging distribution

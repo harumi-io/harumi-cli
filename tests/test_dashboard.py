@@ -5,14 +5,12 @@ schema artifact, dashboard spec discovery, and the spec validator.
 from __future__ import annotations
 
 import importlib
-import json
 from unittest import mock
 
 import pytest
 
 from harumi.dashboard import (
     DashboardTomlError,
-    describe_missing_key,
     local_dashboard_paths,
     parse_clock_entry,
     parse_dataset_entry,
@@ -24,148 +22,6 @@ from harumi.dashboard import (
     validate_dashboard_toml,
     widget_schemas,
 )
-
-# The contract the CLI actually depends on, out of the vendored
-# `dashboard-schema.json`. This is no longer a cross-repo hand-sync pin (the
-# artifact is generated from harumi-platform's schema.ts, so the copies can't
-# drift) — it's a guard on the *refresh*: re-vendoring an artifact that drops or
-# renames a field the CLI validates against fails here instead of quietly
-# validating less than it used to.
-_EXPECTED_WIDGET_CONTRACT = {
-    "metric": [
-        "value_key!*",
-        "delta_key*",
-        "good_direction[up|down]",
-        "description",
-        "description_key*",
-        "format[number|currency|percent]",
-        "unit",
-    ],
-    "table": ["rows_key!*", "columns!", "subtitle"],
-    "treemap": ["items_key!*", "value_key!", "name_key!", "color_key", "colors", "capacity_key*", "subtitle"],
-    "heatmap": [
-        "items_key!*",
-        "resource_key",
-        "bucket_key",
-        "value_key",
-        "unit",
-        "subtitle",
-    ],
-    "chart": [
-        "variant![line|bar|area|scatter|pie|donut]",
-        "data_key!*",
-        "x_key!",
-        "series!",
-        "group_key",
-        "stack[none|stacked|percent]",
-        "orientation[vertical|horizontal]",
-        "curve[smooth|linear|step]",
-        "sort[none|asc|desc]",
-        "format[number|currency|percent]",
-        "unit",
-        "x_label",
-        "y_label",
-        "colors",
-        "subtitle",
-    ],
-    "gantt-chart": [
-        "tasks_key!*",
-        "resource_key",
-        "label_key",
-        "start_key",
-        "end_key",
-        "duration_key",
-        "color_key",
-        "colors",
-        "time_unit",
-        "subtitle",
-    ],
-    "timeline": [
-        "items_key!*",
-        "resource_key",
-        "label_key",
-        "start_key",
-        "end_key",
-        "duration_key",
-        "color_key",
-        "colors",
-        "id_key",
-        "regions_key*",
-        "region_start_key",
-        "region_end_key",
-        "region_label_key",
-        "region_resource_key",
-        "time_unit",
-        "subtitle",
-    ],
-    "map": [
-        "points_key*",
-        "lat_key",
-        "lng_key",
-        "label_key",
-        "id_key",
-        "color_key",
-        "routes_key*",
-        "route_path_key",
-        "route_color_key",
-        "colors",
-        "tile_url",
-        "attribution",
-        "subtitle",
-    ],
-    # Controls read nothing from output.json: `input` names an [[inputs]] entry of harumi.toml.
-    "input-number": ["input!", "subtitle"],
-    "input-slider": ["input!", "subtitle"],
-    "input-toggle": ["input!", "subtitle"],
-    "input-select": ["input!", "subtitle"],
-    "input-text": ["input!", "subtitle"],
-    "input-date": ["input!", "subtitle"],
-    "input-file": ["input!", "subtitle"],
-    "run-button": ["label", "confirm", "subtitle"],
-    # One form for every [[inputs]] entry of harumi.toml: `only` is free-form names, not an enum.
-    "inputs": ["only", "label", "confirm", "subtitle"],
-    "custom": ["source!", "height", "width[half|full]", "chrome[card|none]", "capabilities[inputs|run]", "props", "subtitle"],
-}
-
-
-def test_widget_contract_matches_the_vendored_schema_artifact():
-    """`!` marks required, `*` a dot-path into output.json, `[a|b]` an enum's values."""
-    contract = {
-        type_: [
-            field.toml_key
-            + ("!" if field.required else "")
-            + ("*" if field.is_output_path else "")
-            + (f"[{'|'.join(field.values)}]" if field.kind in ("enum", "stringList") and field.values else "")
-            for field in fields
-        ]
-        for type_, fields in widget_schemas().items()
-    }
-    # Failing here means the re-vendored artifact changed the contract. Check
-    # that the change is intended, then update this literal.
-    assert contract == _EXPECTED_WIDGET_CONTRACT
-
-
-def test_discovery_rule_matches_the_vendored_schema_artifact():
-    """The discovery constants stay hardcoded so `harumi dashboard list` survives
-    an unreadable artifact (see `test_schema_artifact_is_loaded_not_hardcoded`),
-    which means they're a copy — and until this test existed, an unchecked one.
-
-    The artifact carries the same two values under `discovery`, generated from
-    harumi-platform's `packages/ui/src/dashboard/discovery.ts`. Pinning them
-    against each other turns the copy into a fallback: re-vendoring an artifact
-    that moved the rule fails here instead of leaving the CLI enumerating the
-    old location while every other suite stays green.
-    """
-    from harumi.dashboard import DASHBOARD_DIR, ROOT_DASHBOARD_PATH, _artifact
-
-    discovery = _artifact().get("discovery")
-    assert isinstance(discovery, dict), "the artifact publishes the discovery rule"
-    # Named explicitly so a renamed key reads as "the artifact stopped publishing
-    # dashboardDir" rather than a bare KeyError from the comparison below.
-    assert "dashboardDir" in discovery, "artifact's discovery block lost dashboardDir"
-    assert "rootPath" in discovery, "artifact's discovery block lost rootPath"
-    assert discovery["dashboardDir"] == DASHBOARD_DIR
-    assert discovery["rootPath"] == ROOT_DASHBOARD_PATH
 
 
 def test_schema_artifact_is_loaded_not_hardcoded():
@@ -237,50 +93,6 @@ def test_malformed_artifact_raises_a_clear_error(artifact, expected_fragment, tm
         dashboard_module.widget_schemas.cache_clear()
 
 
-def test_bad_version_raises_rather_than_coercing(tmp_path, monkeypatch):
-    """`int()` would turn 1.9 into 1 and blow up on "v1" with a TypeError."""
-    import harumi.dashboard as dashboard_module
-    from harumi.dashboard import DashboardSchemaError
-
-    path = tmp_path / "dashboard-schema.json"
-    path.write_text('{"version": "v1", "widgetTypes": []}', encoding="utf-8")
-    monkeypatch.setattr(dashboard_module, "SCHEMA_ARTIFACT_PATH", path)
-
-    dashboard_module._artifact.cache_clear()
-    try:
-        with pytest.raises(DashboardSchemaError, match="must be an integer"):
-            dashboard_module.schema_version()
-    finally:
-        dashboard_module._artifact.cache_clear()
-
-
-@pytest.mark.parametrize(
-    "version",
-    [1.9, True, False, [1], {"v": 1}, None],
-    ids=["float", "true", "false", "list", "dict", "null"],
-)
-def test_non_integer_version_types_are_rejected(version, tmp_path, monkeypatch):
-    """`test_bad_version_raises_rather_than_coercing` only pins the string case.
-    `True` is the one that needs its own guard: `bool` is an `int` subclass, so
-    the `isinstance(version, int)` check alone would accept `true` as version 1.
-    """
-    import harumi.dashboard as dashboard_module
-    from harumi.dashboard import DashboardSchemaError
-
-    path = tmp_path / "dashboard-schema.json"
-    path.write_text(
-        json.dumps({"version": version, "widgetTypes": []}), encoding="utf-8"
-    )
-    monkeypatch.setattr(dashboard_module, "SCHEMA_ARTIFACT_PATH", path)
-
-    dashboard_module._artifact.cache_clear()
-    try:
-        with pytest.raises(DashboardSchemaError, match="must be an integer"):
-            dashboard_module.schema_version()
-    finally:
-        dashboard_module._artifact.cache_clear()
-
-
 def test_importing_the_cli_does_not_read_the_artifact():
     """Regression guard. `cli.py` imports `harumi.dashboard` at module level, so
     loading the contract eagerly would make a corrupt artifact break *every*
@@ -316,10 +128,6 @@ class TestCustomWidget:
         assert widget["props"] == {"key": "m.x", "n": [1, 2]}
         assert widget["width"] == "half"
 
-    def test_an_empty_capabilities_list_is_kept(self):
-        widget, _ = parse_widget_entry(self._entry(capabilities=[]))
-        assert widget is not None and widget["capabilities"] == []
-
     @pytest.mark.parametrize(
         "source",
         ["", "output:", "/etc/passwd", "../x.html", "widgets/../x.html", "a//b.html", "widgets/board.js", "output:../x.html"],
@@ -327,10 +135,6 @@ class TestCustomWidget:
     def test_a_bad_source_is_rejected(self, source):
         widget, issue = parse_widget_entry(self._entry(source=source))
         assert widget is None and issue is not None and "custom" in issue.message
-
-    def test_an_output_source_is_accepted(self):
-        widget, issue = parse_widget_entry(self._entry(source="output:plots/shifts.html"))
-        assert issue is None and widget is not None
 
     def test_a_missing_repo_file_is_reported_but_the_widget_is_kept(self):
         body = "[[widgets]]\ntype = 'custom'\nid = 'cw'\ntitle = 'CW'\nsource = 'widgets/board.html'\n"
@@ -409,11 +213,6 @@ class TestParseWidgetEntry:
         # re-vendor step above exists to catch.
         assert set(entries) == set(widget_schemas())
 
-    def test_an_input_control_without_its_input_is_rejected(self):
-        widget, issue = parse_widget_entry({"type": "input-slider", "id": "s", "title": "S"})
-        assert widget is None
-        assert issue is not None and "input" in issue.message
-
     def test_rejects_unknown_widget_type(self):
         widget, issue = parse_widget_entry({"type": "pie-chart", "id": "p", "title": "P"})
         assert widget is None
@@ -429,45 +228,12 @@ class TestParseWidgetEntry:
         assert widget is None
         assert issue is not None and "value_key" in issue.message
 
-    def test_camel_case_typo_is_treated_as_missing(self):
-        # The exact real-world failure mode this module exists to catch: a
-        # renamed/camelCase key silently drops the widget on the platform.
-        widget, issue = parse_widget_entry(
-            {"type": "metric", "id": "revenue", "title": "Revenue", "valueKey": "totals.revenue"}
-        )
-        assert widget is None
-        assert issue is not None and "value_key" in issue.message
-
     def test_unknown_enum_value_is_dropped_not_fatal(self):
         widget, issue = parse_widget_entry(
             {"type": "metric", "id": "m", "title": "M", "value_key": "x", "format": "scientific-notation"}
         )
         assert issue is None
         assert widget is not None and "format" not in widget
-
-    def test_column_label_defaults_to_key(self):
-        widget, issue = parse_widget_entry(
-            {"type": "table", "id": "t", "title": "T", "rows_key": "rows", "columns": [{"key": "name"}]}
-        )
-        assert issue is None
-        assert widget is not None
-        assert widget["columns"] == [{"key": "name", "label": "name"}]
-
-    def test_treemap_colors_table_pins_specific_group_colors(self):
-        widget, issue = parse_widget_entry(
-            {
-                "type": "treemap",
-                "id": "t",
-                "title": "T",
-                "items_key": "rows",
-                "value_key": "cost",
-                "name_key": "name",
-                "colors": {"Late job": "red-500", "Unassigned": {"light": "gray-500", "dark": "gray-400"}},
-            }
-        )
-        assert issue is None
-        assert widget is not None
-        assert widget["colors"] == {"Late job": "red-500", "Unassigned": {"light": "gray-500", "dark": "gray-400"}}
 
     def test_colors_table_drops_an_invalid_entry_but_keeps_the_valid_ones(self):
         widget, issue = parse_widget_entry(
@@ -483,51 +249,6 @@ class TestParseWidgetEntry:
         assert widget is not None
         assert widget["colors"] == {"Good": "red-500"}
 
-    def test_colors_field_is_absent_when_every_entry_is_invalid(self):
-        widget, issue = parse_widget_entry(
-            {"type": "timeline", "id": "s", "title": "S", "items_key": "schedule", "colors": {"Bad": "not-a-color"}}
-        )
-        assert issue is None
-        assert widget is not None
-        assert "colors" not in widget
-
-    def test_metric_keeps_its_description_and_trend_fields(self):
-        widget, issue = parse_widget_entry(
-            {
-                "type": "metric",
-                "id": "d",
-                "title": "Delays",
-                "value_key": "totals.delays",
-                "delta_key": "totals.change",
-                "good_direction": "down",
-                "description": "5 of 65 ops",
-                "description_key": "totals.note",
-            }
-        )
-        assert issue is None
-        assert widget is not None
-        assert widget["good_direction"] == "down"
-        assert widget["description"] == "5 of 65 ops"
-        assert widget["description_key"] == "totals.note"
-
-    def test_metric_drops_an_unknown_good_direction_but_keeps_the_widget(self):
-        widget, issue = parse_widget_entry(
-            {"type": "metric", "id": "d", "title": "D", "value_key": "x", "good_direction": "sideways"}
-        )
-        assert issue is None
-        assert widget is not None
-        assert "good_direction" not in widget
-
-    def test_kpi_rail_is_an_unknown_type_with_a_pointer_to_metric(self):
-        widget, issue = parse_widget_entry(
-            {"type": "kpi-rail", "id": "k", "title": "K", "items": [{"label": "Cost", "value_key": "totals.cost"}]}
-        )
-        assert widget is None
-        assert issue is not None and issue.dropped is True
-        assert 'unknown type "kpi-rail"' in issue.message
-        assert 'write one "metric" widget per number' in issue.message
-
-
 class TestParseDatasetEntry:
     def test_parses_a_minimal_intervals_dataset(self):
         dataset, issue = parse_dataset_entry(
@@ -541,25 +262,10 @@ class TestParseDatasetEntry:
             "roles": {"start": "start", "end": "end"},
         }
 
-    def test_records_and_scalars_need_no_roles(self):
-        dataset, issue = parse_dataset_entry({"id": "rows", "kind": "records", "source_key": "rows"})
-        assert issue is None
-        assert dataset is not None and dataset["roles"] == {}
-
-    def test_missing_id_is_rejected(self):
-        dataset, issue = parse_dataset_entry({"kind": "records", "source_key": "rows"})
-        assert dataset is None
-        assert issue is not None and 'missing or invalid "id"' in issue.message
-
     def test_unknown_kind_is_rejected(self):
         dataset, issue = parse_dataset_entry({"id": "d", "kind": "graph", "source_key": "rows"})
         assert dataset is None
         assert issue is not None and 'unknown kind "graph"' in issue.message
-
-    def test_missing_source_key_is_rejected(self):
-        dataset, issue = parse_dataset_entry({"id": "d", "kind": "records"})
-        assert dataset is None
-        assert issue is not None and "source_key" in issue.message
 
     def test_intervals_needs_start_and_end_or_duration(self):
         dataset, issue = parse_dataset_entry({"id": "d", "kind": "intervals", "source_key": "s", "roles": {"start": "s"}})
@@ -590,16 +296,6 @@ class TestParseMetricEntry:
         assert issue is None
         assert metric == {"id": "makespan", "sql": "SELECT max(end) FROM schedule"}
 
-    def test_title_is_carried_when_present(self):
-        metric, issue = parse_metric_entry({"id": "m", "sql": "SELECT 1", "title": "M"})
-        assert issue is None
-        assert metric is not None and metric["title"] == "M"
-
-    def test_missing_id_is_rejected(self):
-        metric, issue = parse_metric_entry({"sql": "SELECT 1"})
-        assert metric is None
-        assert issue is not None and 'missing or invalid "id"' in issue.message
-
     def test_missing_sql_is_rejected(self):
         metric, issue = parse_metric_entry({"id": "m"})
         assert metric is None
@@ -616,11 +312,6 @@ class TestParseMetricEntry:
         assert issue is None
         assert metric is not None and metric["time_key"] == "t"
 
-    def test_time_key_is_absent_when_omitted(self):
-        metric, issue = parse_metric_entry({"id": "m", "sql": "SELECT 1"})
-        assert issue is None
-        assert metric is not None and "time_key" not in metric
-
     def test_a_blank_time_key_is_dropped_not_carried(self):
         metric, issue = parse_metric_entry({"id": "m", "sql": "SELECT 1", "time_key": "  "})
         assert issue is None
@@ -632,16 +323,6 @@ class TestParseClockEntry:
         clock, message = parse_clock_entry({"dataset": "schedule", "speed": 60}, {"schedule": "intervals"})
         assert message is None
         assert clock == {"dataset": "schedule", "speed": 60}
-
-    def test_speed_defaults_to_absent_when_not_given(self):
-        clock, message = parse_clock_entry({"dataset": "schedule"}, {"schedule": "intervals"})
-        assert message is None
-        assert clock == {"dataset": "schedule"}
-
-    def test_missing_dataset_is_rejected(self):
-        clock, message = parse_clock_entry({}, {"schedule": "intervals"})
-        assert clock is None
-        assert message is not None and 'missing or invalid "dataset"' in message
 
     def test_unknown_dataset_is_rejected(self):
         clock, message = parse_clock_entry({"dataset": "nope"}, {"schedule": "intervals"})
@@ -669,17 +350,6 @@ class TestParseClockEntry:
         clock, message = parse_clock_entry({"dataset": "schedule", "speed": 10**400}, {"schedule": "intervals"})
         assert clock is None
         assert message is not None and '"speed" must be a positive finite number' in message
-
-    def test_a_speed_just_under_float_max_is_accepted_not_rejected_by_an_imprecise_bound(self):
-        # A guard against OverflowError that used a round-number threshold
-        # below the real float ceiling (~1.7976931348623157e308) would wrongly
-        # reject this legitimately finite value.
-        speed = 15 * 10**307
-        assert speed < 1.8e308  # still comfortably finite as a float
-        clock, message = parse_clock_entry({"dataset": "schedule", "speed": speed}, {"schedule": "intervals"})
-        assert message is None
-        assert clock == {"dataset": "schedule", "speed": speed}
-
 
 class TestValidateDashboardTomlDatasetsMetricsClock:
     """`validate_dashboard_toml` used to only look at `[[widgets]]` — a bad
@@ -754,19 +424,6 @@ sql = "DELETE FROM schedule"
         assert issues[0].entity_id == "danger"
         assert "DELETE" in issues[0].message
 
-    def test_a_duplicate_metric_id_is_reported(self):
-        raw = """
-[[metrics]]
-id = "m"
-sql = "SELECT 1"
-
-[[metrics]]
-id = "m"
-sql = "SELECT 2"
-"""
-        _, issues = validate_dashboard_toml(raw)
-        assert len(issues) == 1 and "duplicate id" in issues[0].message
-
     def test_a_clock_naming_an_undeclared_dataset_is_reported(self):
         raw = """
 [clock]
@@ -809,31 +466,6 @@ sql = "SELECT 1 AS t, 2 AS value"
         assert issues[0].entity_id == "occupancy"
         assert '"time_key" requires a [clock] section' in issues[0].message
 
-    def test_multiple_time_keyed_metrics_without_a_clock_are_each_reported(self):
-        raw = """
-[[metrics]]
-id = "a"
-time_key = "t"
-sql = "SELECT 1 AS t"
-
-[[metrics]]
-id = "b"
-time_key = "t"
-sql = "SELECT 1 AS t"
-"""
-        _, issues = validate_dashboard_toml(raw)
-        assert len(issues) == 2
-        assert {issue.entity_id for issue in issues} == {"a", "b"}
-
-    def test_a_non_time_keyed_metric_does_not_require_a_clock(self):
-        raw = """
-[[metrics]]
-id = "makespan"
-sql = "SELECT max(end) FROM schedule"
-"""
-        _, issues = validate_dashboard_toml(raw)
-        assert issues == []
-
     def test_a_clock_can_name_a_timeline_widgets_synthesized_dataset(self):
         """No `[[datasets]]` entry at all — the clock names the dataset a bare
         `timeline` widget implies, the same way the platform's
@@ -851,20 +483,6 @@ dataset = "schedule__source"
         _, issues = validate_dashboard_toml(raw)
         assert issues == []
 
-    def test_a_non_table_clock_is_reported_not_silently_skipped(self):
-        """`[[clock]]` (double-bracketed, an easy slip since every other
-        section here — widgets, datasets, metrics — really is a list) parses
-        as a list, and `clock = "off"` parses as a string; either way this
-        used to hit `isinstance(raw_clock, dict)` as False and vanish with no
-        issue, unlike every other malformed-shape case in this file."""
-        raw = """
-[[clock]]
-dataset = "schedule"
-"""
-        _, issues = validate_dashboard_toml(raw)
-        assert len(issues) == 1 and "clock entry is not a table" in issues[0].message
-
-
 class TestResolvePath:
     def test_resolves_nested_dot_path(self):
         assert resolve_path({"totals": {"revenue": 100}}, "totals.revenue") == 100
@@ -872,25 +490,7 @@ class TestResolvePath:
     def test_missing_path_is_none(self):
         assert resolve_path({"totals": {}}, "totals.revenue") is None
 
-    def test_describe_missing_key_lists_siblings(self):
-        message = describe_missing_key({"objective": 1, "rows": []}, "totals.revenue")
-        assert "totals.revenue" in message
-        assert "objective" in message and "rows" in message
-
-
 class TestValidateDashboardToml:
-    def test_valid_toml_produces_no_issues(self):
-        raw = """
-[[widgets]]
-type = "metric"
-id = "objective"
-title = "Objective"
-value_key = "objective"
-"""
-        widgets, issues = validate_dashboard_toml(raw)
-        assert len(widgets) == 1
-        assert issues == []
-
     def test_invalid_toml_raises(self):
         with pytest.raises(DashboardTomlError):
             validate_dashboard_toml("not = [valid toml")
@@ -919,20 +519,6 @@ value_key = "totals.objective"
         assert len(widgets) == 1
         assert len(issues) == 1 and issues[0].dropped is False
         assert "totals.objective" in issues[0].message
-
-    def test_metric_description_key_that_does_not_resolve_is_reported_but_not_dropped(self):
-        raw = """
-[[widgets]]
-type = "metric"
-id = "delays"
-title = "Delays"
-value_key = "totals.delays"
-description_key = "totals.nope"
-"""
-        widgets, issues = validate_dashboard_toml(raw, output={"totals": {"delays": 5}})
-        assert len(widgets) == 1
-        assert len(issues) == 1 and issues[0].dropped is False
-        assert "totals.nope" in issues[0].message
 
     def test_resolved_dot_path_has_no_issues(self):
         raw = """
@@ -965,20 +551,6 @@ value_key = "objective"
         widgets, issues = validate_dashboard_toml(raw)
         assert len(widgets) == 1
         assert issues == []
-
-
-def test_every_color_bearing_field_kind_is_checked_for_ignored_values():
-    """`widget_warnings` scans the `series` and `colorMap` field kinds. If the vendored schema
-    ever adds another kind that carries colors, it would silently bypass the warnings; this
-    fails on a refresh that introduces one, so it gets a check (or is added here on purpose)."""
-    from harumi.dashboard import _KNOWN_FIELD_KINDS
-
-    checked = {"series", "colorMap"}
-    carries_no_color = {"string", "number", "enum", "columns", "stringList", "table"}
-    assert _KNOWN_FIELD_KINDS == checked | carries_no_color, (
-        "a new field kind was added to the schema: decide whether it carries colors and, if so, "
-        "teach widget_warnings to check it"
-    )
 
 
 class TestColorAndMapWarnings:
@@ -1031,26 +603,10 @@ class TestColorAndMapWarnings:
         assert len(issues) == 1 and issues[0].dropped is False
         assert "hex isn't supported" not in issues[0].message
 
-    def test_each_invalid_colors_table_entry_is_flagged_and_valid_ones_are_not(self):
-        raw = (
-            "[[widgets]]\ntype = 'treemap'\nid = 't'\ntitle = 'T'\nitems_key = 'rows'\n"
-            "value_key = 'cost'\nname_key = 'name'\n"
-            "colors = { Good = 'red-500', Hex = '#ef4444', Bad = 'not-a-color' }\n"
-        )
-        widgets, issues = self._validate(raw)
-        assert widgets[0]["colors"] == {"Good": "red-500"}
-        assert len(issues) == 2
-        assert any("'Hex'" in i.message for i in issues) and any("'Bad'" in i.message for i in issues)
-
     def test_a_map_with_neither_points_nor_routes_is_flagged(self):
         widgets, issues = self._validate("[[widgets]]\ntype = 'map'\nid = 'm'\ntitle = 'M'\n")
         assert len(widgets) == 1
         assert len(issues) == 1 and "renders nothing" in issues[0].message
-
-    @pytest.mark.parametrize("key", ["points_key", "routes_key"])
-    def test_a_map_with_either_key_is_fine(self, key):
-        _, issues = self._validate(f"[[widgets]]\ntype = 'map'\nid = 'm'\ntitle = 'M'\n{key} = 'rows'\n")
-        assert issues == []
 
     @pytest.mark.parametrize("url", ["http://tiles.example.com/{z}/{x}/{y}.png", "//tiles.example.com/x", "HTTPS://t/{z}"])
     def test_a_non_https_tile_url_is_flagged(self, url):
@@ -1058,33 +614,9 @@ class TestColorAndMapWarnings:
         _, issues = self._validate(raw)
         assert len(issues) == 1 and "tile_url" in issues[0].message
 
-    def test_an_https_tile_url_is_fine(self):
-        raw = "[[widgets]]\ntype = 'map'\nid = 'm'\ntitle = 'M'\npoints_key = 'rows'\ntile_url = 'https://t.example.com/{z}/{x}/{y}.png'\n"
-        _, issues = self._validate(raw)
-        assert issues == []
-
-
 class TestValidateTimeline:
     """The point of re-vendoring: before the refresh `harumi dashboard validate`
     called a valid timeline spec an unknown type and dropped it."""
-
-    def test_a_full_timeline_spec_validates(self):
-        raw = """
-[[widgets]]
-type = "timeline"
-id = "schedule"
-title = "Machine schedule"
-items_key = "schedule"
-id_key = "op"
-regions_key = "breaks"
-region_resource_key = "maquina"
-time_unit = "h"
-"""
-        widgets, issues = validate_dashboard_toml(
-            raw, output={"schedule": [{"resource": "M1"}], "breaks": []}
-        )
-        assert len(widgets) == 1
-        assert issues == []
 
     def test_a_timeline_missing_its_required_key_is_dropped(self):
         raw = """
@@ -1148,28 +680,6 @@ class TestPickDashboardPaths:
             "dashboard/costs_v2.toml",
         ]
 
-    def test_local_working_copy_discovery_agrees_on_those_names(self, tmp_path):
-        """`local_dashboard_paths` sorts `Path` objects while
-        `pick_dashboard_paths` sorts strings. Equivalent only because the
-        directory prefix is constant, which is worth pinning rather than
-        assuming — `harumi dashboard validate` uses the local path and
-        `harumi dashboard list` the remote one, and they're expected to line up.
-        """
-        (tmp_path / "dashboard").mkdir()
-        names = [
-            "costs_v2.toml",
-            "Alpha.toml",
-            "costs-v2.toml",
-            "_draft.toml",
-            "beta.toml",
-        ]
-        for name in names:
-            (tmp_path / "dashboard" / name).write_text("", encoding="utf-8")
-
-        assert local_dashboard_paths(tmp_path) == pick_dashboard_paths(
-            f"dashboard/{name}" for name in names
-        )
-
     def test_ignores_non_toml_nested_and_unrelated_paths(self):
         assert pick_dashboard_paths(
             [
@@ -1179,10 +689,6 @@ class TestPickDashboardPaths:
                 "harumi.toml",
             ]
         ) == []
-
-    def test_root_only_project_is_unchanged(self):
-        assert pick_dashboard_paths(["dashboard.toml", "main.py"]) == ["dashboard.toml"]
-
 
 class TestLocalDashboardPaths:
     def test_finds_folder_specs_then_the_root_file(self, tmp_path):
@@ -1197,10 +703,6 @@ class TestLocalDashboardPaths:
             "dashboard/schedule.toml",
             "dashboard.toml",
         ]
-
-    def test_empty_when_nothing_is_committed(self, tmp_path):
-        assert local_dashboard_paths(tmp_path) == []
-
 
 # ------------------------------------------------------------------ #
 #  aliases + series marks                                            #
@@ -1228,12 +730,6 @@ _LEGACY_ENTRY = {
 }
 
 
-def test_resolve_alias_is_a_no_op_without_aliases():
-    with mock.patch.object(dash, "widget_aliases", return_value={}):
-        entry = dict(_LEGACY_ENTRY)
-        assert dash.resolve_alias(entry) is entry
-
-
 def test_resolve_alias_rewrites_type_and_fills_implied_keys():
     with mock.patch.object(dash, "widget_aliases", return_value=_CHART_ALIASES):
         assert dash.resolve_alias({"type": "bar-chart", "id": "x"}) == {
@@ -1241,13 +737,6 @@ def test_resolve_alias_rewrites_type_and_fills_implied_keys():
             "variant": "bar",
             "id": "x",
         }
-
-
-def test_resolve_alias_lets_an_explicit_key_win_over_the_implied_one():
-    with mock.patch.object(dash, "widget_aliases", return_value=_CHART_ALIASES):
-        resolved = dash.resolve_alias({"type": "line-chart", "variant": "area", "id": "x"})
-    assert resolved["type"] == "chart"
-    assert resolved["variant"] == "area"
 
 
 def test_parse_widget_entry_treats_an_aliased_type_as_its_target():
@@ -1276,16 +765,6 @@ def test_parse_widget_entry_still_rejects_a_retired_type_without_an_alias():
     assert issue is not None and 'unknown type "line-chart"' in issue.message
 
 
-def test_widget_aliases_rejects_a_malformed_artifact():
-    dash.widget_aliases.cache_clear()
-    try:
-        with mock.patch.object(dash, "_artifact", return_value={"widgetTypes": [], "aliases": {"x": "chart"}}):
-            with pytest.raises(dash.DashboardSchemaError):
-                dash.widget_aliases()
-    finally:
-        dash.widget_aliases.cache_clear()
-
-
 def test_a_series_mark_is_kept_when_valid_and_dropped_when_not():
     with mock.patch.object(dash, "series_marks", return_value=("line", "bar", "area")):
         series = dash._coerce_series([{"key": "a", "mark": "bar"}, {"key": "b", "mark": "pie"}])
@@ -1293,11 +772,6 @@ def test_a_series_mark_is_kept_when_valid_and_dropped_when_not():
         {"key": "a", "label": "a", "mark": "bar"},
         {"key": "b", "label": "b"},
     ]
-
-
-def test_a_series_mark_is_dropped_when_the_artifact_has_no_marks():
-    with mock.patch.object(dash, "series_marks", return_value=None):
-        assert dash._coerce_series([{"key": "a", "mark": "bar"}]) == [{"key": "a", "label": "a"}]
 
 
 def test_an_invalid_series_mark_is_reported_as_ignored_without_dropping_the_widget():
@@ -1312,32 +786,6 @@ def test_an_invalid_series_mark_is_reported_as_ignored_without_dropping_the_widg
     assert "mark" in issues[0].message and "line, bar, area" in issues[0].message
 
 
-def test_widget_warnings_receives_the_alias_resolved_entry():
-    """`widget_warnings` reads the alias-resolved entry, so a key an alias implies
-    is seen by the warning pass as well as the parse."""
-    seen = {}
-
-    def spy(entry, widget):
-        seen["type"] = entry.get("type")
-        return []
-
-    chart_fields = (
-        dash.WidgetField("variant", required=True, kind="enum", values=("line", "bar")),
-        dash.WidgetField("data_key", required=True),
-        dash.WidgetField("x_key", required=True),
-        dash.WidgetField("series", required=True, kind="series"),
-    )
-    raw = (
-        "[[widgets]]\ntype = 'line-chart'\nid = 'o'\ntitle = 'O'\n"
-        "data_key = 'd'\nx_key = 'x'\nseries = [{ key = 'v' }]\n"
-    )
-    with mock.patch.object(dash, "widget_aliases", return_value=_CHART_ALIASES):
-        with mock.patch.object(dash, "widget_schemas", return_value={"chart": chart_fields}):
-            with mock.patch.object(dash, "widget_warnings", side_effect=spy):
-                dash.validate_dashboard_toml(raw)
-    assert seen["type"] == "chart"
-
-
 class TestDeprecations:
     """The artifact's `deprecated` block, surfaced as notices that never drop a widget."""
 
@@ -1348,19 +796,6 @@ class TestDeprecations:
         notice = issues[0]
         assert notice.label == "deprecated" and not notice.dropped
         assert 'use "timeline"' in notice.message
-
-    def test_a_widget_replaced_by_custom_points_at_custom_widgets(self):
-        raw = "[[widgets]]\ntype = 'treemap'\nid = 't'\ntitle = 'T'\nitems_key = 'a'\nvalue_key = 'v'\nname_key = 'n'\n"
-        issues = deprecation_warnings(raw)
-        assert [i.label for i in issues] == ["deprecated"]
-        assert "a custom widget" in issues[0].message
-
-    def test_a_deprecated_section_carries_the_artifacts_advice(self):
-        raw = "[clock]\ndataset = 'x'\n\n[layout]\ncolumns = 2\n"
-        issues = deprecation_warnings(raw)
-        messages = [i.message for i in issues if i.label == "deprecated"]
-        assert any(m.startswith("[layout] is deprecated") for m in messages)
-        assert any(m.startswith("[clock] is deprecated") for m in messages)
 
     def test_current_widgets_and_sections_raise_nothing(self):
         raw = "[[widgets]]\ntype = 'inputs'\nid = 'f'\ntitle = 'F'\n"

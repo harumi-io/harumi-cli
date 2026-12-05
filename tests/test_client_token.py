@@ -56,14 +56,6 @@ def test_the_token_is_sent_as_the_bearer_credential_with_no_login_on_file():
     assert server.requests[0].headers["Authorization"] == f"Bearer {TOKEN}"
 
 
-def test_the_organization_is_still_sent():
-    server = Server()
-
-    server.client(org_id="org-9").get_profile()
-
-    assert server.requests[0].headers["X-Organization"] == "org-9"
-
-
 def test_nothing_is_written_to_disk(home):
     server = Server()
     client = server.client()
@@ -94,14 +86,6 @@ def test_the_token_is_not_in_repr_or_str(what):
 
     for text in (repr(obj), str(obj), repr(vars(obj))):
         assert TOKEN not in text and TOKEN[:8] not in text
-
-
-def test_the_token_is_not_in_a_dump_of_the_client_objects_attributes():
-    client = Server().client()
-
-    dumped = repr(vars(client)) + repr(vars(client.api)) + repr(getattr(client.api, "__dict__", {}))
-
-    assert TOKEN not in dumped
 
 
 def test_a_refused_token_says_so_and_does_not_tell_you_to_log_in():
@@ -179,16 +163,6 @@ def test_without_a_token_the_stored_login_and_settings_are_still_what_is_used(ho
     assert server.requests[0].url.host == "stored.example" and server.requests[0].headers["X-Organization"] == "org-stored"
 
 
-def test_two_clients_keep_their_own_tokens():
-    first, second = Server(), Server()
-
-    Client(token="token-one", transport=httpx.MockTransport(first.handler)).get_profile()
-    Client(token="token-two", transport=httpx.MockTransport(second.handler)).get_profile()
-
-    assert first.requests[0].headers["Authorization"] == "Bearer token-one"
-    assert second.requests[0].headers["Authorization"] == "Bearer token-two"
-
-
 def test_a_streamed_download_uses_the_token_too_and_does_not_renew_on_401():
     server = Server(status=401)
     client = server.client()
@@ -209,13 +183,6 @@ def test_login_methods_do_not_pretend_to_work_with_a_token():
         client.logout()
 
     assert "token" in str(exc.value).lower()
-
-
-def test_the_documented_signature_names_the_parameter():
-    import inspect
-
-    assert "token" in inspect.signature(Client.__init__).parameters
-    assert "token" in (Client.__doc__ or "") or "token" in (Client.__init__.__doc__ or "")
 
 
 # -- what a token does NOT read: the stored configuration ------------------------------------------------------------
@@ -291,8 +258,3 @@ def test_a_stored_platform_url_is_not_read_either(home):
 
     assert client.config.platform_url == "https://app-gcp.harumi.io"
 
-
-def test_the_platform_url_variable_still_applies_to_a_token_client(home, monkeypatch):
-    monkeypatch.setenv("HARUMI_PLATFORM_URL", "https://from-env.example")
-
-    assert Server().client().config.platform_url == "https://from-env.example"

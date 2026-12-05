@@ -93,17 +93,6 @@ def test_belonging_to_an_org_asks_with_personal_as_the_last_choice(memberships, 
     assert saved_org() == ORG_B.id
 
 
-def test_one_org_is_still_a_question_because_personal_is_the_other_answer(memberships, terminal, monkeypatch):
-    memberships["orgs"] = [ORG_A]
-    asked = _menu(monkeypatch, ORG_A.id)
-
-    _settle()
-
-    assert len(asked) == 1
-    assert len(asked[0]["options"]) == 2
-    assert saved_org() == ORG_A.id
-
-
 def test_picking_personal_clears_a_previously_saved_org(memberships, terminal, monkeypatch):
     memberships["orgs"] = [ORG_A]
     Config.load().save_org_id("an-org-you-left")  # stale: not in the list
@@ -134,16 +123,6 @@ def test_a_saved_org_you_have_left_is_dropped_when_you_now_have_none(memberships
     _settle()
 
     assert saved_org() is None
-
-
-def test_cancelling_the_menu_keeps_you_logged_in_and_changes_nothing(memberships, terminal, monkeypatch, capsys):
-    memberships["orgs"] = [ORG_A]
-    _menu(monkeypatch, None)
-
-    _settle()
-
-    assert saved_org() is None
-    assert "harumi org use" in capsys.readouterr().out
 
 
 def test_an_explicit_HARUMI_ORG_is_left_alone(memberships, terminal, monkeypatch):
@@ -237,15 +216,6 @@ def test_org_use_without_an_id_and_without_a_terminal_lists_the_choices(membersh
     assert saved_org() is None
 
 
-def test_org_use_picker_for_someone_with_no_orgs_says_they_are_already_personal(memberships, terminal):
-    memberships["orgs"] = []
-
-    result = runner.invoke(cli.app, ["org", "use"])
-
-    assert result.exit_code == 1
-    assert "already in your personal" in " ".join(result.output.split())  # the terminal may wrap the line
-
-
 # -- login ends by offering next steps ---------------------------------------------------------
 
 
@@ -258,21 +228,6 @@ def logged_in_login(monkeypatch):
     offered = []
     monkeypatch.setattr(cli, "_quickstart", lambda **k: offered.append(k))
     return offered
-
-
-def test_login_at_a_terminal_ends_with_the_next_steps_menu(logged_in_login, terminal):
-    result = runner.invoke(cli.app, ["login", "--email", "ana@example.com"])
-
-    assert result.exit_code == 0, result.output
-    # The login screen already said who is logged in; the menu must not repeat it.
-    assert logged_in_login == [{"show_status": False}]
-
-
-def test_login_without_a_terminal_just_finishes(logged_in_login, no_terminal):
-    result = runner.invoke(cli.app, ["login", "--email", "ana@example.com"])
-
-    assert result.exit_code == 0, result.output
-    assert logged_in_login == []
 
 
 def test_a_failed_login_never_reaches_the_next_steps_menu(monkeypatch, terminal):
@@ -293,44 +248,5 @@ def test_a_failed_login_never_reaches_the_next_steps_menu(monkeypatch, terminal)
     assert offered == []
 
 
-def test_the_gitea_username_is_no_longer_printed_on_success(monkeypatch, capsys):
-    from harumi.models import GitCredentials
-
-    class Client:
-        def get_git_token(self):
-            return GitCredentials(token="t", git_url="https://git.example", username="u-440ac9f5")
-
-    monkeypatch.setattr(cli, "_get_client", lambda *a, **k: Client())
-    monkeypatch.setattr(cli, "ProjectBinding", type("B", (), {"load": staticmethod(lambda: None)}))
-
-    cli._provision_git_token(Config.load())
-
-    out = capsys.readouterr().out
-    assert "u-440ac9f5" not in out
-    assert "provisioned" not in out
-
-
 # -- review findings: org use confirms what it saved ----------------------------------------------
 
-
-def test_org_use_menu_says_which_organization_it_saved_by_name(memberships, terminal, monkeypatch):
-    memberships["orgs"] = [ORG_A, ORG_B]
-    _menu(monkeypatch, ORG_B.id)
-
-    result = runner.invoke(cli.app, ["org", "use"])
-
-    assert result.exit_code == 0, result.output
-    assert "IVECO - Test" in result.output, "named only the raw id, or nothing"
-    assert saved_org() == ORG_B.id
-
-
-def test_org_use_menu_says_when_it_switched_to_personal(memberships, terminal, monkeypatch):
-    memberships["orgs"] = [ORG_A]
-    Config.load().save_org_id(ORG_A.id)
-    _menu(monkeypatch, cli.PERSONAL_WORKSPACE)
-
-    result = runner.invoke(cli.app, ["org", "use"])
-
-    assert result.exit_code == 0, result.output
-    assert "personal" in result.output, "switched silently"
-    assert saved_org() is None
