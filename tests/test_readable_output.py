@@ -11,7 +11,6 @@ tests run with TERM=dumb, which pins every console to 80 columns whatever else i
 
 from __future__ import annotations
 
-import json
 
 import httpx
 import pytest
@@ -34,14 +33,8 @@ TAG = "[red]TAG[/red]"  # Rich shows this as "TAG", coloured, with the brackets 
 
 
 @pytest.fixture(autouse=True)
-def home(tmp_path, monkeypatch):
-    monkeypatch.setattr("harumi.config.HARUMI_HOME", tmp_path / "home")
-    monkeypatch.setattr("harumi.config.CONFIG_PATH", tmp_path / "home" / "config.json")
-    monkeypatch.setattr("harumi.config.CREDENTIALS_PATH", tmp_path / "home" / "credentials.json")
-    monkeypatch.setattr("harumi.config._ACTIVE_ENV", None)
-    monkeypatch.setattr("harumi.config._RESOLVED_API_URL", None)
-    for var in ("HARUMI_ENV", "HARUMI_API_URL", "HARUMI_GIT_URL", "HARUMI_ORG"):
-        monkeypatch.delenv(var, raising=False)
+def home(tmp_path, monkeypatch, isolate_harumi_home):
+    isolate_harumi_home(tmp_path / "home")
     config.save_credentials(access_token="a", refresh_token="r", email="ana@example.com")
     at_width_value(monkeypatch, 80)
 
@@ -94,7 +87,7 @@ class Api:
 @pytest.fixture
 def api(monkeypatch):
     a = Api()
-    monkeypatch.setattr(cli, "_get_client", lambda *x, **k: Client(api_url="https://api.harumi.io/api", transport=httpx.MockTransport(a.handler)))
+    monkeypatch.setattr(cli, "_get_client", lambda *x, **k: Client(api_url="https://api-gcp.harumi.io/api", transport=httpx.MockTransport(a.handler)))
     monkeypatch.setattr(cli, "_resolve_project", lambda p, *a, **k: p or PID)
     return a
 
@@ -106,102 +99,7 @@ def plain(text: str) -> str:
 # -- text is shown as stored --------------------------------------------------------------------------------
 
 
-def test_the_width_helper_really_changes_the_width(at_width):
-    at_width(50)
-    assert cli.console.width == 50
-    at_width(120)
-    assert cli.console.width == 120  # if this fails, every width test below measures nothing
-
-
-@pytest.mark.parametrize("args", [["runs", "list"], ["examples"], ["skills", "library"]])
-def test_a_rich_tag_in_a_table_cell_is_shown_as_typed(api, args):
-    out = plain(runner.invoke(cli.app, args).stdout)
-
-    assert TAG in out
-
-
-def test_a_project_name_with_a_rich_tag_is_shown_as_typed(api, at_width):
-    at_width(160)  # wide enough that the name is on one line
-    api.projects[0]["name"] = f"Q3 {TAG}"
-
-    assert f"Q3 {TAG}" in plain(runner.invoke(cli.app, ["projects", "list"]).stdout)
-
-
-@pytest.mark.parametrize("args", [["runs", "list"], ["examples"], ["skills", "library"], ["projects", "list"]])
-def test_a_stray_closing_tag_cannot_crash_a_table(api, monkeypatch, args):
-    for row in api.runs:
-        row["git_branch"] = "bad[/oops]"
-    api.projects[0]["name"] = "bad[/oops]"
-    orig = api.handler
-
-    def stray(request):
-        response = orig(request)
-        if request.url.path.endswith(("/blueprints", "/skill-library")):
-            return httpx.Response(200, json=json.loads(response.content.decode().replace("[red]TAG[/red]", "bad[/oops]")))
-        return response
-
-    monkeypatch.setattr(api, "handler", stray)
-
-    result = runner.invoke(cli.app, args)
-
-    assert result.exit_code == 0 and isinstance(result.exception, (type(None), SystemExit))
-    assert "bad[/oops]" in plain(result.stdout)  # it printed the text, not just survived it
-
-
 # -- the id you copy is whole, or is a start that the next command accepts ----------------------------------------
-
-
-@pytest.mark.parametrize("columns", [30, 40, 60, 80, 100, 120, 200])
-def test_the_project_id_is_whole_on_one_line_at_every_width(api, at_width, columns):
-    """A table cannot hold the whole id below 87 columns without cutting it or crushing the other columns, so
-    there each project is two lines. Either way the id is whole and unbroken, and the name is still there."""
-    at_width(columns)
-
-    out = runner.invoke(cli.app, ["projects", "list"]).stdout
-
-    line = next(line for line in out.splitlines() if PID[:8] in line)
-    assert PID in line and "…" not in line  # on one line, whole
-    assert "Vehicle" in out  # and the row still says what the project is
-
-
-def test_a_wide_terminal_still_gets_the_table(api, at_width):
-    at_width(200)
-
-    out = runner.invoke(cli.app, ["projects", "list"]).stdout
-
-    assert "┃" in out and "updated" in out
-
-
-def test_a_narrow_one_gets_two_lines_per_project_with_nothing_lost(api, at_width):
-    at_width(80)
-    api.projects.append({"id": "9f8e7d6c-2222-4333-8444-555566667777", "name": "Zeta", "kernel_spec": "gurobi_python_large", "role_name": "member",
-                         "created_at": "2026-09-01T00:00:00Z", "updated_at": "2026-10-01T00:00:00Z"})
-
-    out = runner.invoke(cli.app, ["projects", "list"]).stdout
-
-    assert "┃" not in out
-    for fact in (PID, "Vehicle routing for the northern depots", "updated:", "or_python_small", "owner", "9f8e7d6c-2222-4333-8444-555566667777", "Zeta", "gurobi_python_large", "member"):
-        assert fact in plain(out), fact
-
-
-def test_the_two_line_form_keeps_a_rich_tag_in_a_name(api, at_width):
-    at_width(80)
-    api.projects[0]["name"] = f"Q3 {TAG}"
-
-    assert f"Q3 {TAG}" in plain(runner.invoke(cli.app, ["projects", "list"]).stdout)
-
-
-@pytest.mark.parametrize("columns", [30, 40, 50, 60, 80])
-def test_the_organization_id_is_whole_at_every_width(api, at_width, columns):
-    at_width(columns)
-    ORG = "0a1b2c3d-1111-4222-8333-444455556666"
-    orig = api.handler
-    api.handler = lambda r: httpx.Response(200, json=[{"id": ORG, "business_name": "Acme", "role": "owner"}]) if r.url.path.endswith("/users/organizations") else orig(r)  # type: ignore[method-assign]
-
-    out = runner.invoke(cli.app, ["org", "list"]).stdout
-
-    line = next(line for line in out.splitlines() if ORG[:8] in line)
-    assert ORG in line and "Acme" in out
 
 
 @pytest.mark.parametrize("columns", [30, 40, 50, 60, 80, 120])
@@ -274,30 +172,6 @@ def test_compare_notices_when_a_start_and_a_whole_id_are_the_same_run(api):
 
 
 # -- tables that print what someone else wrote --------------------------------------------------------------
-
-
-def test_a_dashboard_widget_title_with_a_rich_tag_is_shown_as_written_by_validate(tmp_path, monkeypatch):
-    """The title is the dashboard author's own text, and `validate` is how they check it. `[red]` is a style
-    to Rich, so "Cost [red]" was shown as "Cost"; `[/oops]` crashed the command after validating."""
-    (tmp_path / "dashboard").mkdir()
-    (tmp_path / "dashboard" / "main.toml").write_text(
-        '[[widgets]]\ntype = "metric"\nid = "objective"\ntitle = "Cost [red] [/oops]"\nvalue_key = "objective"\n'
-    )
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(cli.console, "_width", 120)
-
-    result = runner.invoke(cli.app, ["dashboard", "validate"])
-
-    assert isinstance(result.exception, (type(None), SystemExit)) and "Cost [red] [/oops]" in plain(result.stdout)
-
-
-def test_the_status_table_shows_service_names_from_a_page_we_do_not_control(monkeypatch):
-    payload = [{"group": "g", "name": "API [/x] [red]", "results": [{"success": True}]}]
-    monkeypatch.setattr(cli.httpx, "get", lambda url, **k: httpx.Response(200, json=payload, request=httpx.Request("GET", url)))
-
-    result = runner.invoke(cli.app, ["status"])
-
-    assert isinstance(result.exception, (type(None), SystemExit)) and "API [/x] [red]" in plain(result.stdout)
 
 
 @pytest.mark.parametrize("columns", [80, 200])

@@ -12,6 +12,47 @@ pip install harumi
 
 This installs the `harumi` CLI and the `harumi` Python package (`import harumi`).
 
+### Staging builds (opt-in)
+
+Once the staging publisher is configured, CI publishes a public PyPI development
+release after successful CI on `dev`. It is separate from the stable release:
+ordinary `pip install harumi` and `pipx upgrade harumi` do not opt in.
+
+If pipx already manages `harumi`, first run `pipx uninstall harumi` to replace
+its environment (this also removes any packages injected into that environment,
+but not your Harumi credentials). Then, with a recent pipx that supports `--backend`:
+
+```bash
+pipx install --backend pip 'harumi>=0.0.0.dev0'          # first install
+pipx install --force --backend pip 'harumi>=0.0.0.dev0'  # update staging
+harumi --version                                         # e.g. 1.1.1.dev123001
+```
+
+The explicit prerelease requirement applies to Harumi, not its dependencies. The
+pip backend is required: uv can prefer a stable release for this requirement.
+Staging builds do not show update notices; repeat the update command above.
+To return to stable, run `pipx uninstall harumi` followed by `pipx install harumi`.
+A staging **build** does not select a backend:
+use `harumi --env staging login` (a staging account and `gcloud` access to Google IAP required), or select
+staging during login. Production remains the default.
+
+Maintainers: configure a PyPI trusted publisher for repository `harumi-io/harumi-cli`,
+workflow `ci.yml`, environment `pypi-staging`. Create the GitHub environment and set
+**Deployment branches and tags** to allow only the `dev` branch, not all branches
+or tags. This restriction is the security boundary preventing PR and feature-branch
+workflows from publishing stable packages. Restrict who can push to `dev` too: a
+person who can change that branch can change the publishing workflow. Do not enable
+publishing without these protections. Then set the repository Actions variable
+`HARUMI_STAGING_PUBLISH` to `true` and run CI on `dev`. Publishing is skipped until
+enabled; stable `release.yml` continues to
+use its own `pypi` environment. CI builds and smoke-tests the actual stamped wheel.
+The version uses the next patch after the greater of the source version and latest
+stable PyPI release, plus the CI run number and attempt; CI logs identify the source
+commit. After a stable hotfix, a new `dev` CI run is needed to publish a newer
+prerelease. The version does not imply `dev` includes that hotfix; merge it back.
+PyPI versions cannot be reused; after a partial upload,
+rerun **all** jobs, not only the failed publishing job, to generate a new version.
+
 Installing from source instead (for contributing, or an unreleased fix):
 
 ```bash
@@ -66,6 +107,7 @@ harumi dashboard validate --latest
 - `harumi tags` — label a version with a movable tag such as `prod`, then `harumi run --tag prod` or `harumi schedules add --git-tag prod`.
 - `harumi schedules` — CRUD cron schedules that trigger git-ref runs.
 - `harumi secrets` — CRUD project-scoped environment variables.
+- `harumi issues` — the project's issues, shared with the web app and the assistant: `list`, `view N`, `create`, `edit N`, `move N --status todo|in-progress|done`, `close N`, `reopen N`, `comment N`.
 - `harumi memories` — list/add/edit/remove the project's memories. (Project skills are files in the repo under `skills/<slug>/SKILL.md`; run `harumi skills` for how to edit them.)
 - `harumi org` — manage organizations and their members, by name or email.
 - `harumi profile` — view/update your account profile.
@@ -86,8 +128,8 @@ The CLI targets one of two environments (each with its own Supabase, so each has
 
 | Env | API | Gitea | Access |
 |---|---|---|---|
-| `production` (default) | `https://api.harumi.io/api` | `https://git.harumi.io` | public |
-| `staging` | `https://api.dev.harumi.io/api` | `https://git.dev.harumi.io` | internal, VPN-only |
+| `production` (default) | `https://api-gcp.harumi.io/api` | `https://git-gcp.harumi.io` | public |
+| `staging` | `https://api-gcp.dev.harumi.io/api` | `https://git-gcp.dev.harumi.io` | internal, behind Google IAP |
 
 Clients only ever use `production`, and are never asked about it. Harumi staff (a `@harumi.io` address) are asked which environment to use when they run `harumi login`, and that choice becomes their default. Run `harumi login` again and pick the other one to switch: if you are already logged in there with the same email, no new code is sent.
 
@@ -95,6 +137,8 @@ Clients only ever use `production`, and are never asked about it. Harumi staff (
 harumi login               # staff: pick production or staging; remembered
 harumi --env staging run   # run one command against another environment (not saved)
 ```
+
+Staging sits behind Google IAP. The CLI gets an IAP token for each staging host from `gcloud` (signed by your own IAP service account, as `scripts/iap-token.sh` in harumi-infra-gcp does) and sends it as `Proxy-Authorization`. You need `gcloud auth login` and an IAP service account. A plain `git push harumi` outside the CLI does not carry the token.
 
 Selection precedence: `--env` > `HARUMI_ENV` > the choice made at `harumi login` > `production`. Within an environment you can still override endpoints for local development:
 
@@ -197,5 +241,5 @@ There is also a thin pytest entry point, deselected by default:
 pytest -m live
 ```
 
-Staging requires the VPN. Production needs the second `--allow-prod` opt-in
+Staging needs `gcloud` access to Google IAP. Production needs the second `--allow-prod` opt-in
 because the run creates real rows in a real workspace.

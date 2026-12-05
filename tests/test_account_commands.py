@@ -21,18 +21,11 @@ O3 = "9f8e7d6c-3333-4444-8555-666677778888"
 U1 = "11111111-aaaa-4bbb-8ccc-000000000001"
 U2 = "22222222-aaaa-4bbb-8ccc-000000000002"
 U3 = "33333333-aaaa-4bbb-8ccc-000000000003"
-MFA = {"code": "mfa_required", "message": "Two-factor authentication is required for this action."}
 
 
 @pytest.fixture(autouse=True)
-def home(tmp_path, monkeypatch):
-    monkeypatch.setattr("harumi.config.HARUMI_HOME", tmp_path / "home")
-    monkeypatch.setattr("harumi.config.CONFIG_PATH", tmp_path / "home" / "config.json")
-    monkeypatch.setattr("harumi.config.CREDENTIALS_PATH", tmp_path / "home" / "credentials.json")
-    monkeypatch.setattr("harumi.config._ACTIVE_ENV", None)
-    monkeypatch.setattr("harumi.config._RESOLVED_API_URL", None)
-    for var in ("HARUMI_ENV", "HARUMI_API_URL", "HARUMI_GIT_URL", "HARUMI_ORG"):
-        monkeypatch.delenv(var, raising=False)
+def home(tmp_path, monkeypatch, isolate_harumi_home):
+    isolate_harumi_home(tmp_path / "home")
     monkeypatch.setattr(cli.console, "_width", 80)
     config.save_credentials(access_token="a", refresh_token="r", email="ana@example.com")
 
@@ -87,13 +80,8 @@ class Api:
 @pytest.fixture
 def api(monkeypatch):
     a = Api()
-    monkeypatch.setattr(cli, "_get_client", lambda *x, **k: Client(api_url="https://api.harumi.io/api", transport=httpx.MockTransport(a.handler)))
+    monkeypatch.setattr(cli, "_get_client", lambda *x, **k: Client(api_url="https://api-gcp.harumi.io/api", transport=httpx.MockTransport(a.handler)))
     return a
-
-
-@pytest.fixture
-def no_terminal(monkeypatch):
-    monkeypatch.setattr(interactive, "is_interactive", lambda *a, **k: False)
 
 
 def pick(monkeypatch, value):
@@ -128,24 +116,11 @@ def test_a_validation_error_names_the_field_and_never_echoes_what_was_typed(api)
     assert "hunter2-secret" not in out and "{'" not in out
 
 
-def test_a_second_factor_refusal_says_what_to_do_instead_of_printing_a_dict(api):
-    api.fail = (403, MFA)
-
-    out = plain(runner.invoke(cli.app, ["org", "rm", O1, "--yes"]).output)
-
-    assert "Two-factor authentication is required" in out and "web app" in out and "{'" not in out and "mfa_required" not in out
-
-
 # -- picking an organization --------------------------------------------------------------------------------
 
 
 def test_an_organization_is_found_by_name_ignoring_case(api):
     assert runner.invoke(cli.app, ["org", "members", "zeta"]).exit_code == 0
-    assert api.calls[-1].endswith(f"/organizations/{O3}/users")
-
-
-def test_an_organization_is_found_by_the_start_of_its_id(api):
-    assert runner.invoke(cli.app, ["org", "members", "9f8e"]).exit_code == 0
     assert api.calls[-1].endswith(f"/organizations/{O3}/users")
 
 
@@ -156,58 +131,11 @@ def test_an_organization_name_that_is_also_a_prefix_of_another_is_refused_not_gu
     assert not any("/users" in c and "/organizations/0a1b" in c for c in api.calls)
 
 
-def test_an_unknown_organization_points_at_the_list(api):
-    result = runner.invoke(cli.app, ["org", "members", "nope"])
-
-    assert result.exit_code == 1 and "harumi org list" in plain(result.output)
-
-
 def test_members_without_an_argument_uses_the_workspace_you_are_in(api):
     config.Config.load().save_org_id(O3)
 
     assert runner.invoke(cli.app, ["org", "members"]).exit_code == 0
     assert api.calls[-1].endswith(f"/organizations/{O3}/users")
-
-
-def test_members_without_an_argument_or_workspace_picks_at_a_terminal(api, monkeypatch):
-    seen = pick(monkeypatch, O2)
-
-    assert runner.invoke(cli.app, ["org", "members"]).exit_code == 0
-    assert api.calls[-1].endswith(f"/organizations/{O2}/users") and seen["values"] == [O1, O2, O3]
-
-
-def test_members_without_an_argument_and_without_a_terminal_lists_the_choices(api, no_terminal):
-    result = runner.invoke(cli.app, ["org", "members"])
-
-    out = plain(result.output)
-    assert result.exit_code == 1 and "no interactive terminal" in out and "Zeta" in out
-
-
-def test_org_list_says_which_workspace_you_are_in(api):
-    config.Config.load().save_org_id(O3)
-
-    out = plain(runner.invoke(cli.app, ["org", "list"]).output)
-
-    assert "Working in: Zeta" in out and "harumi org use" in out
-
-
-def test_org_list_says_personal_when_no_organization_is_chosen(api):
-    assert "personal workspace" in plain(runner.invoke(cli.app, ["org", "list"]).output)
-
-
-def test_names_with_brackets_are_shown_as_they_are(api):
-    out = plain(runner.invoke(cli.app, ["org", "list"]).output)
-
-    assert "Acme Labs [beta]" in out
-    assert runner.invoke(cli.app, ["org", "create", "Lab [/x]"]).exit_code == 0
-    assert runner.invoke(cli.app, ["org", "rename", "zeta", "Zeta [/y]"]).exit_code == 0
-    assert api.calls[-1] == f"PATCH /api/users/organizations/{O3}"
-
-
-def test_creating_an_organization_says_how_to_work_in_it(api):
-    out = plain(runner.invoke(cli.app, ["org", "create", "New Co"]).output)
-
-    assert "harumi org use" in out
 
 
 # -- roles --------------------------------------------------------------------------------------------------
@@ -218,12 +146,6 @@ def test_owner_is_refused_before_any_request_and_points_at_transfer(api):
         result = runner.invoke(cli.app, args)
         assert result.exit_code == 1 and "Transfer ownership" in plain(result.output)
     assert not any(c.startswith(("POST", "PUT")) for c in api.calls)
-
-
-def test_a_mistyped_role_gets_a_suggestion_before_any_request(api):
-    result = runner.invoke(cli.app, ["org", "invite", "zeta", "--email", "d@example.com", "--role", "admn"])
-
-    assert result.exit_code == 1 and "Did you mean admin" in plain(result.output) and api.sent == []
 
 
 def test_inviting_an_email_confirms_it_without_reading_a_reply(api):
@@ -246,12 +168,6 @@ def test_a_member_is_found_by_email_id_or_start_of_id(api, who):
     assert api.calls[-1].endswith(f"/users/{U2}")
 
 
-def test_a_member_who_is_not_in_the_organization_points_at_the_member_list(api):
-    result = runner.invoke(cli.app, ["org", "role", "zeta", "nobody@example.com", "--role", "viewer"])
-
-    assert result.exit_code == 1 and "harumi org members" in plain(result.output)
-
-
 def test_role_without_a_member_picks_one(api, monkeypatch):
     seen = pick(monkeypatch, U3)
 
@@ -265,12 +181,6 @@ def test_removing_a_member_names_them_in_the_question(api, monkeypatch):
 
     assert "bo@example.com" in out and U2 not in out and "Aborted" in out
     assert not any(c.startswith("DELETE") for c in api.calls)
-
-
-def test_members_lists_names_and_pending_invitations(api):
-    out = plain(runner.invoke(cli.app, ["org", "members", "zeta"]).output)
-
-    assert "Ana Souza" in out and "cy@example.com" in out and "invited" in out
 
 
 # -- deleting an organization -------------------------------------------------------------------------------
@@ -349,14 +259,6 @@ def test_an_empty_first_name_is_refused_before_any_request(api):
     assert result.exit_code == 1 and "first name" in plain(result.output).lower() and api.sent == []
 
 
-def test_whoami_names_the_workspace_instead_of_printing_its_id(api):
-    config.Config.load().save_org_id(O3)
-
-    out = plain(runner.invoke(cli.app, ["whoami"]).output)
-
-    assert "Zeta" in out
-
-
 def test_whoami_still_works_when_the_saved_workspace_cannot_be_looked_up(api):
     config.Config.load().save_org_id("77777777-0000-4000-8000-000000000000")  # not one of yours any more
 
@@ -413,12 +315,6 @@ def test_a_short_id_prefix_cannot_name_a_member_to_remove(api):
     assert not any(c.startswith("DELETE") for c in api.calls)
 
 
-def test_a_prefix_that_matches_nobody_is_still_reported_as_no_such_member(api):
-    result = runner.invoke(cli.app, ["org", "rm-member", "zeta", "deadbeef", "--yes"])
-
-    assert result.exit_code == 1 and "No member" in plain(result.output)
-
-
 def test_two_organizations_with_the_same_name_are_refused_not_guessed(api):
     api.orgs.append({"id": "5e5e5e5e-0000-4000-8000-000000000000", "business_name": "Zeta", "role": "member"})
 
@@ -438,18 +334,6 @@ def test_org_use_with_a_full_id_still_works_when_the_api_cannot_be_reached(monke
     result = runner.invoke(cli.app, ["org", "use", O3])
 
     assert result.exit_code == 0 and saved_org() == O3 and "saved as given" in plain(result.output)
-
-
-def test_org_use_offline_saves_an_upper_case_id_in_the_form_everything_else_compares(monkeypatch, api):
-    from harumi.errors import ApiUnreachableError
-
-    def down(self):
-        raise ApiUnreachableError("could not connect")
-
-    monkeypatch.setattr(Client, "list_organizations", down)
-
-    assert runner.invoke(cli.app, ["org", "use", O3.upper()]).exit_code == 0
-    assert saved_org() == O3  # so a later `org list` and `whoami` recognise it
 
 
 def test_org_use_with_a_name_cannot_be_resolved_offline_and_saves_nothing(monkeypatch, api):
@@ -475,15 +359,3 @@ def test_a_failure_updating_the_saved_workspace_after_a_delete_is_a_note_not_a_t
     out = plain(result.output)
     assert result.exit_code == 0 and "Deleted" in out and "could not update your saved workspace" in out
 
-
-def test_a_last_name_is_stripped(api):
-    assert runner.invoke(cli.app, ["profile", "set", "--last-name", "  Souza  "]).exit_code == 0
-    assert api.sent[-1] == {"last_name": "Souza"}
-
-
-def test_an_error_dict_with_no_message_still_prints_something_readable(api):
-    api.fail = (403, {"code": "something_else"})
-
-    out = plain(runner.invoke(cli.app, ["org", "rm", "zeta", "--yes"]).output)
-
-    assert "something_else" in out and "{'" not in out

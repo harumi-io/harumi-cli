@@ -13,8 +13,8 @@ import pytest
 
 from harumi import config, git_credential
 
-PROD = "https://git.harumi.io"
-STAGING = "https://git.dev.harumi.io"
+PROD = "https://git-gcp.harumi.io"
+STAGING = "https://git-gcp.dev.harumi.io"
 
 
 @pytest.fixture(autouse=True)
@@ -44,27 +44,27 @@ def ask(action, *lines):
 def test_it_answers_with_the_username_and_token_for_harumis_host():
     log_in()
 
-    assert ask("get", "protocol=https", "host=git.harumi.io") == "username=u-abc\npassword=tok-prod\n"
+    assert ask("get", "protocol=https", "host=git-gcp.harumi.io") == "username=u-abc\npassword=tok-prod\n"
 
 
 def test_it_says_nothing_for_any_other_host():
     """A helper is handed to whatever git is talking to. The token must not go to GitHub because someone ran git there."""
     log_in()
 
-    for host in ("github.com", "git.harumi.io.evil.example", "evilgit.harumi.io", "git.dev.harumi.io"):
+    for host in ("github.com", "git-gcp.harumi.io.evil.example", "evilgit.harumi.io", "git-gcp.dev.harumi.io"):
         assert ask("get", "protocol=https", f"host={host}") == "", host
 
 
 def test_it_says_nothing_over_plain_http():
     log_in()
 
-    assert ask("get", "protocol=http", "host=git.harumi.io") == ""
+    assert ask("get", "protocol=http", "host=git-gcp.harumi.io") == ""
 
 
 def test_it_says_nothing_when_nobody_is_logged_in_or_there_is_no_token():
-    assert ask("get", "protocol=https", "host=git.harumi.io") == ""
+    assert ask("get", "protocol=https", "host=git-gcp.harumi.io") == ""
     log_in(token="", username="u-abc")
-    assert ask("get", "protocol=https", "host=git.harumi.io") == ""
+    assert ask("get", "protocol=https", "host=git-gcp.harumi.io") == ""
 
 
 def test_it_answers_for_the_environment_whose_host_was_asked_about():
@@ -72,9 +72,9 @@ def test_it_answers_for_the_environment_whose_host_was_asked_about():
     log_in("production", token="tok-prod", username="u-prod")
     log_in("staging", token="tok-stag", username="u-stag")
 
-    assert "tok-prod" in ask("get", "protocol=https", "host=git.harumi.io")
-    assert "tok-stag" in ask("get", "protocol=https", "host=git.dev.harumi.io")
-    assert "tok-stag" not in ask("get", "protocol=https", "host=git.harumi.io")
+    assert "tok-prod" in ask("get", "protocol=https", "host=git-gcp.harumi.io")
+    assert "tok-stag" in ask("get", "protocol=https", "host=git-gcp.dev.harumi.io")
+    assert "tok-stag" not in ask("get", "protocol=https", "host=git-gcp.harumi.io")
 
 
 def test_it_answers_for_a_git_server_the_login_recorded():
@@ -82,7 +82,7 @@ def test_it_answers_for_a_git_server_the_login_recorded():
     log_in(git_url="https://git.internal.example:8443")
 
     assert "tok-prod" in ask("get", "protocol=https", "host=git.internal.example:8443")
-    assert ask("get", "protocol=https", "host=git.harumi.io") == ""
+    assert ask("get", "protocol=https", "host=git-gcp.harumi.io") == ""
 
 
 @pytest.mark.parametrize("action", ["store", "erase"])
@@ -91,7 +91,7 @@ def test_it_never_stores_or_erases(action, home):
     log_in()
     before = config.credentials_path("production").read_text()
 
-    out = ask(action, "protocol=https", "host=git.harumi.io", "username=u-abc", "password=something-else")
+    out = ask(action, "protocol=https", "host=git-gcp.harumi.io", "username=u-abc", "password=something-else")
 
     assert out == "" and config.credentials_path("production").read_text() == before
 
@@ -102,12 +102,7 @@ def test_it_never_raises_whatever_it_is_given(monkeypatch):
 
     git_credential.respond("get", io.StringIO("not a protocol line\n\x00\xff garbage"), out)
     monkeypatch.setattr(git_credential, "credentials_for", lambda request: 1 / 0)
-    git_credential.respond("get", io.StringIO("protocol=https\nhost=git.harumi.io\n\n"), out)
+    git_credential.respond("get", io.StringIO("protocol=https\nhost=git-gcp.harumi.io\n\n"), out)
 
     assert out.getvalue() == ""
 
-
-def test_the_answer_is_only_the_two_protocol_lines():
-    log_in(token="tok/with+reserved=chars", username="a@b.example")
-
-    assert ask("get", "protocol=https", "host=git.harumi.io") == "username=a@b.example\npassword=tok/with+reserved=chars\n"

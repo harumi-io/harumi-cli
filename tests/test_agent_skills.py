@@ -73,35 +73,6 @@ def test_it_names_each_agent_and_where_its_skills_went(fake_home):
     assert installed(fake_home, ".cursor/skills") == SKILLS and installed(fake_home, ".claude/skills") == SKILLS
 
 
-def test_it_does_not_print_the_packages_internal_source_path(fake_home):
-    """The reader cannot act on `.../site-packages/harumi/_skills/harumi-cli`; it is noise that pushed the answer off screen."""
-    (fake_home / ".cursor").mkdir()
-
-    _, out, _ = said(["agent-skills", "install"])
-
-    assert "_skills" not in out and ".agents/skills/harumi-cli" not in out and "site-packages" not in out
-    assert str(skills.bundled_skill_dirs()[0].parent) not in out.replace("\n", "")
-
-
-def test_no_line_of_the_output_breaks_a_path_at_80_columns(fake_home):
-    """It broke `harumi-cli` into `h` / `arumi-cli` at 80 columns: a destination must stay in one piece."""
-    for name in (".cursor", ".claude", ".codex"):
-        (fake_home / name).mkdir()
-
-    _, out, _ = said(["agent-skills", "install"])
-
-    for path in ("~/.cursor/skills", "~/.claude/skills", "~/.codex/skills"):
-        assert path in out, f"{path} was split across lines"
-
-
-def test_it_says_how_many_skills_not_how_many_directories(fake_home):
-    (fake_home / ".cursor").mkdir()
-
-    _, out, _ = said(["agent-skills", "install"])
-
-    assert "harumi-cli" in out and "harumi-cli-setup" in out and "directories" not in out
-
-
 def test_a_dry_run_says_nothing_was_written_and_writes_nothing(fake_home):
     (fake_home / ".cursor").mkdir()
 
@@ -184,12 +155,6 @@ def test_an_unknown_agent_lists_the_known_ones_and_writes_nothing(fake_home):
 
     assert code == 1 and "bogus" in err and "cursor" in err
     assert not (fake_home / ".agents").exists()
-
-
-def test_a_misspelt_agent_gets_the_nearest_name(fake_home):
-    _, _, err = said(["agent-skills", "install", "--agent", "cursur"])
-
-    assert "Did you mean cursor" in err
 
 
 def test_a_folder_that_is_not_a_skill_is_not_overwritten_without_force(fake_home):

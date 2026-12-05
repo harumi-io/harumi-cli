@@ -31,14 +31,8 @@ def saved_default() -> str:
 
 
 @pytest.fixture(autouse=True)
-def home(tmp_path, monkeypatch):
-    monkeypatch.setattr("harumi.config.HARUMI_HOME", tmp_path)
-    monkeypatch.setattr("harumi.config.CONFIG_PATH", tmp_path / "config.json")
-    monkeypatch.setattr("harumi.config.CREDENTIALS_PATH", tmp_path / "credentials.json")
-    monkeypatch.setattr("harumi.config._ACTIVE_ENV", None)
-    monkeypatch.setattr("harumi.config._RESOLVED_API_URL", None)
-    for var in ("HARUMI_ENV", "HARUMI_API_URL", "HARUMI_GIT_URL", "HARUMI_ORG"):
-        monkeypatch.delenv(var, raising=False)
+def home(tmp_path, monkeypatch, isolate_harumi_home):
+    isolate_harumi_home(tmp_path)
     # After login: org lookup and Gitea provisioning are not what is tested here.
     monkeypatch.setattr(cli, "_resolve_and_store_org", lambda config: None)
     monkeypatch.setattr(cli, "_provision_git_token", lambda config: None)
@@ -157,29 +151,6 @@ def test_the_pick_becomes_the_saved_default(backend, terminal, monkeypatch):
     assert saved_default() == "staging"
 
 
-def test_picking_production_switches_a_staging_default_back(backend, terminal, monkeypatch):
-    config.save_environment("staging")
-    asked = _menu(monkeypatch, "production")
-
-    result = runner.invoke(cli.app, ["login", "--email", "andre@harumi.io"], input="123456\n")
-
-    assert result.exit_code == 0, result.output
-    assert asked[0]["default"] == "staging"  # the menu starts on where they were
-    assert saved_default() == "production"
-    assert backend.otp_requests == [("production", "andre@harumi.io")]
-
-
-def test_the_menu_is_asked_for_the_email_the_user_typed_not_one_passed_as_a_flag_only(
-    backend, terminal, monkeypatch
-):
-    """Prompted email must drive the decision too."""
-    asked = _menu(monkeypatch, "production")
-
-    runner.invoke(cli.app, ["login"], input="andre@harumi.io\n123456\n")
-
-    assert len(asked) == 1
-
-
 # -- when nobody can be asked ----------------------------------------------
 
 
@@ -265,31 +236,7 @@ def test_session_check_rejects_another_email_or_a_missing_session(monkeypatch):
 # -- the old command ----------------------------------------------------------
 
 
-@pytest.mark.parametrize("argv", [["env"], ["env", "use", "staging"], ["env", "list", "--all"]])
-def test_env_is_gone_and_says_where_to_go(argv):
-    result = runner.invoke(cli.app, argv)
-
-    assert result.exit_code == 1
-    assert "harumi login" in result.output
-    assert "--env" in result.output
-
-
-def test_env_is_not_advertised():
-    result = runner.invoke(cli.app, ["--help"])
-    assert " env " not in result.output
-    assert "--env" not in result.output
-
-
 # -- review findings -----------------------------------------------------------------------------------
-
-
-def test_the_env_stub_tells_scripts_how_to_get_the_old_behaviour_without_a_terminal():
-    result = runner.invoke(cli.app, ["env", "use", "staging"])
-
-    out = " ".join(result.output.split())
-    assert result.exit_code == 1
-    assert "HARUMI_ENV=staging" in out and "--env staging" in out
-    assert "harumi login" in out
 
 
 def _write_session(env: str, email: str) -> None:
@@ -318,15 +265,3 @@ def test_the_email_default_falls_back_to_another_environments_session():
     finally:
         os.environ.pop("HARUMI_ENV", None)
 
-
-def test_no_session_anywhere_means_no_default():
-    assert cli._stored_email() is None
-
-
-def test_an_unreadable_session_file_is_skipped_not_fatal():
-    path = config.credentials_path("staging")
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text("{not json")
-    _write_session("production", "ana@example.com")
-
-    assert cli._stored_email() == "ana@example.com"

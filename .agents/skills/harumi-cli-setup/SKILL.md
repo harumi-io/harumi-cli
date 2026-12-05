@@ -7,8 +7,8 @@ description: >-
   CLI, install from source for development, log in for the first time (`harumi
   login`, OTP email code, `--signup`), provision Gitea credentials, choose or
   switch the backend environment (production vs staging), set the organization, or
-  diagnose a broken install ("Not logged in", "No Gitea token found", VPN/network
-  errors on api.dev.harumi.io, wrong Python/pip, pipx vs venv). Once the CLI is
+  diagnose a broken install ("Not logged in", "No Gitea token found", IAP/network
+  errors on api-gcp.dev.harumi.io, wrong Python/pip, pipx vs venv). Once the CLI is
   installed and authenticated, use the `harumi-cli` skill instead to actually use
   it.
 ---
@@ -105,8 +105,8 @@ The CLI ships two built-in environments. Each is backed by its **own Supabase**,
 
 | Env | API | Harumi Git | Access |
 |---|---|---|---|
-| `production` (default) | `https://api.harumi.io/api` | `https://git.harumi.io` | public |
-| `staging` | `https://api.dev.harumi.io/api` | `https://git.dev.harumi.io` | internal, **VPN-only** |
+| `production` (default) | `https://api-gcp.harumi.io/api` | `https://git-gcp.harumi.io` | public |
+| `staging` | `https://api-gcp.dev.harumi.io/api` | `https://git-gcp.dev.harumi.io` | internal, behind **Google IAP** |
 
 ```bash
 harumi login               # staff (@harumi.io) are asked production or staging; remembered
@@ -115,7 +115,7 @@ harumi --env staging login # or override for a single command; never asked, not 
 
 Selection precedence: `--env` > `HARUMI_ENV` > the choice made at `harumi login` > `production`.
 
-Most users need nothing here — `production` is already the default. Only choose `staging` if the user is an internal dev **on the VPN** with a staging account. It is only offered to `@harumi.io` emails as a convenience; the real gate is the VPN plus a staging Supabase account. There is no `harumi env` command.
+Most users need nothing here — `production` is already the default. Only choose `staging` if the user is an internal dev with a staging account, `gcloud auth login` and a personal IAP service account (`harumi-iap-<you>`). It is only offered to `@harumi.io` emails as a convenience; the real gate is Google IAP access plus a staging Supabase account. There is no `harumi env` command.
 
 ## 3. Log in
 
@@ -165,7 +165,7 @@ harumi projects list
 
 `harumi whoami` and `harumi specs` are the checks that actually prove the install: they require both the real binary and a valid session, so they can't be faked by a same-named tool.
 
-`harumi whoami` failing with `You're not logged in.` means step 3 didn't complete; `Your Harumi session has expired.` means the session ended. Both go on to say to run harumi login. Either way: `harumi login`. A message starting `Could not renew your login` is not a logout: something (a firewall or proxy, or an outage) is blocking the token refresh, and logging in again will not fix it. `harumi specs` failing with a network/timeout error on a `*.dev.harumi.io` host means the VPN isn't connected.
+`harumi whoami` failing with `You're not logged in.` means step 3 didn't complete; `Your Harumi session has expired.` means the session ended. Staging errors and production errors for a known staff login name the environment and give the matching `harumi --env production login` or `harumi --env staging login` command. Other production errors suggest `harumi login`. Ask the user to run the command printed; a one-off `--env` does not change the saved default. A message starting `Could not renew your login` is not a logout: something (a firewall or proxy, or an outage) is blocking the token refresh, and logging in again will not fix it. `harumi specs` failing with a network/timeout error on a `*-gcp.dev.harumi.io` host means IAP access is missing: check `gcloud auth login` and the IAP service account (a refusal says "Google IAP refused the request").
 
 Setup is done once `whoami` and `specs` both succeed. Hand off to the `harumi-cli` skill for the actual work — the next step there is usually one of the three onboarding verbs (`harumi new`, `harumi import`, or `harumi clone <PROJECT_ID>`), or `harumi start` if it's unclear which applies.
 
@@ -231,13 +231,14 @@ Tell the user which of these you're doing rather than silently working around it
 | Installed fine, but `import harumi` fails in the user's script | Installed with pipx/uv, which isolate the CLI from other interpreters | That's expected. For library use, `pip install harumi` into the venv running the code — the two installs can coexist |
 | `pipx: command not found` | pipx not installed | `brew install pipx` (macOS), `python3 -m pip install --user pipx`, or choose another method from step 1 |
 | `git not found` on `harumi run` / `harumi import`/`new`/`clone` | git missing from PATH | Install git |
-| `You're not logged in.` / `Your Harumi session has expired.` (both say to run harumi login; on staging they say "on staging") | No session, or it ended, for the **active** environment | `harumi login` (check `harumi whoami` — you may be logged in on the other env) |
-| `Could not renew your login: harumi-api returned HTTP 403 ...` | The token refresh was blocked or the API failed; the session itself may be fine | Check the network, VPN or proxy and retry; do not loop on `harumi login` |
+| `You're not logged in.` / `Your Harumi session has expired.` (or the message naming `on production` / `on staging`) | No session, or it ended, for that environment | Ask the user to run the environment-specific login command printed in the error; the other environment can have a valid session |
+| `Could not renew your login: harumi-api returned HTTP 403 ...` | The token refresh was blocked or the API failed; the session itself may be fine | Check the network or proxy and retry; do not loop on `harumi login` |
+| `Could not lock your Harumi login` | Renewal or a credential write needs the lock, but another command is using it or the directory/filesystem cannot be locked | Wait and retry; if it persists, check that the credentials directory is writable and supports file locking. This does not mean the session expired; an unexpired token can still be used for requests |
 | `harumi-api returned HTTP 422: ... Signups not allowed for otp` | First login for this email | `harumi login --signup` |
 | `Could not provision a Gitea token: ...` (yellow, non-fatal) | Harumi Git unreachable or not configured on that backend | Non-git commands still work; re-run `harumi login` once reachable |
 | `No Gitea token found. Run harumi login` | `git_token` missing from credentials | `harumi login` again |
 | `No Gitea username on file` | Token saved by an older CLI version that predates the field | `harumi login` again to re-provision |
-| Timeouts / connection refused on `api.dev.harumi.io` or `git.dev.harumi.io` | Staging endpoints are internal ALBs | Connect to the VPN, or switch back by running `harumi login` and picking production |
+| `Google IAP refused the request` or `needs gcloud` on `api-gcp.dev.harumi.io` / `git-gcp.dev.harumi.io` | Staging is behind Google IAP and `gcloud` has no valid token for it | `gcloud auth login`, make sure you have a personal IAP service account, or switch back by running `harumi login` and picking production |
 | `Unknown environment 'x'. Known environments: production, staging.` | Typo in `--env` / `HARUMI_ENV` | Use one of the two names |
 | `Workspace: your personal workspace. You also belong to these organizations` | Several orgs and no terminal to ask in | `harumi org use <ORG_ID>` (see step 4) |
 

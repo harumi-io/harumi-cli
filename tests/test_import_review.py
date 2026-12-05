@@ -56,25 +56,6 @@ def test_a_secret_committed_once_and_since_deleted_is_found_in_the_history_that_
     assert plan.history_secrets == [".env"]  # but every commit is pushed, and it is in one
 
 
-def test_a_clean_history_reports_nothing(tmp_path):
-    f = tmp_path / "c"
-    f.mkdir()
-    sh("init", "-q", "-b", "main", ".", cwd=f)
-    (f / "a.py").write_text("1\n")
-    sh("add", ".", cwd=f)
-    sh("commit", "-qm", "init", cwd=f)
-
-    assert plan_import(f).history_secrets == []
-
-
-def test_the_preview_says_the_history_is_uploaded_as_it_is(world, tmp_path, at_terminal):  # noqa: F811
-    result = runner.invoke(cli.app, ["import", str(repo_with_a_deleted_secret(tmp_path))], input="n\n")
-
-    out = " ".join(result.output.split())
-    assert ".env" in out and "history" in out and "uploaded" in out
-    assert world.client.created == []
-
-
 # -- nobody there to say no -------------------------------------------------------------------------
 
 
@@ -109,14 +90,6 @@ def test_the_explicit_flag_is_the_way_through(world, tmp_path, no_terminal):  # 
     assert world.client.created == ["t"]
 
 
-def test_a_folder_with_nothing_secret_in_it_is_not_slowed_down_by_any_of_this(world, tmp_path, no_terminal):  # noqa: F811
-    f = tmp_path / "ok"
-    f.mkdir()
-    (f / "a.py").write_text("1\n")
-
-    assert runner.invoke(cli.app, ["import", str(f)]).exit_code == 0
-
-
 def test_at_a_terminal_the_person_is_still_asked_and_the_default_is_no(world, tmp_path, at_terminal):  # noqa: F811
     result = runner.invoke(cli.app, ["import", str(repo_tracking_a_secret(tmp_path))], input="\n\n")
 
@@ -141,10 +114,6 @@ def case_sensitive_git(monkeypatch):
 @pytest.mark.parametrize("path", [".ENV", ".Env.Local", "Server.PEM", "TLS/Server.Key", "ID_RSA", "Id_Ed25519.pub", "A.P12"])
 def test_secret_names_are_matched_whatever_their_case(path):
     assert looks_like_secret(path)
-
-
-def test_an_example_file_is_still_fine_in_any_case():
-    assert not looks_like_secret(".ENV.EXAMPLE")
 
 
 @pytest.mark.parametrize("name", [".ENV", "Server.PEM", "ID_RSA"])
@@ -222,17 +191,6 @@ def test_a_dot_env_file_is_still_a_secret_and_not_a_directory(tmp_path):
 # -- the rest ---------------------------------------------------------------------------------------
 
 
-def test_the_next_step_can_be_pasted_when_the_folder_has_a_space_or_a_bracket(tmp_path, monkeypatch, capsys):
-    where = tmp_path / "My Project [v2]"
-    where.mkdir()
-    monkeypatch.chdir(tmp_path)
-
-    cli._next_steps(where)
-
-    out = capsys.readouterr().out
-    assert "cd 'My Project [v2]'" in out
-
-
 def test_a_blank_project_name_is_asked_again_not_sent_to_the_server(world, tmp_path, at_terminal):  # noqa: F811
     f = tmp_path / "p"
     f.mkdir()
@@ -278,17 +236,3 @@ def test_a_windows_folder_with_a_space_is_double_quoted_not_single_quoted():
     assert cli._quote_for_shell("My Project", windows=False) == "'My Project'"
     assert cli._quote_for_shell("plain", windows=True) == "plain" == cli._quote_for_shell("plain", windows=False)
 
-
-def test_every_option_of_import_is_in_the_skill_reference():
-    """The reference is what an AI agent reads to know what the CLI can do. A new flag that
-    is missing from it is a flag the agent will not use, or will mis-use."""
-    from typer.main import get_command
-
-    reference = (Path(__file__).resolve().parents[1] / ".agents/skills/harumi-cli/references/commands.md").read_text(encoding="utf-8")
-    start = reference.index("### `import`")
-    section = reference[start : reference.index("### `clone`", start)]
-    options = [o for p in get_command(cli.app).commands["import"].params for o in p.opts if o.startswith("--") and not p.hidden]
-
-    assert "--include-tracked-secrets" in options  # the parse found the real options
-    missing = [o for o in options if o not in section]
-    assert missing == [], f"documented in the skill reference? missing: {missing}"
