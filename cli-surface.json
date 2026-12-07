@@ -2672,7 +2672,7 @@
           "required": false,
           "multiple": false,
           "default": false,
-          "help": "Create a new account for this email before sending the code."
+          "help": "Create an account in the browser, then log in."
         },
         {
           "opts": [
