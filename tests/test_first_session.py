@@ -168,6 +168,35 @@ def test_signup_without_terminal_does_not_open_browser_or_request_otp(no_termina
     assert "/auth/register?email=ana%40example.com" in result.output
 
 
+@pytest.mark.parametrize("source", ["flag", "environment"])
+def test_custom_api_signup_requires_a_matching_web_app(source, at_terminal, monkeypatch):
+    monkeypatch.delenv("HARUMI_PLATFORM_URL", raising=False)
+    monkeypatch.setattr(cli.webbrowser, "open", lambda *a: pytest.fail("opened a browser"))
+    monkeypatch.setattr(auth, "request_otp", lambda *a, **k: pytest.fail("requested an OTP"))
+    args = ["login", "--signup", "--email", "ana@example.com"]
+    if source == "flag":
+        args += ["--api-url", "http://localhost:8000/api"]
+    else:
+        monkeypatch.setenv("HARUMI_API_URL", "http://localhost:8000/api")
+
+    result = runner.invoke(cli.app, args)
+
+    assert result.exit_code == 1
+    assert "HARUMI_PLATFORM_URL" in result.output
+
+
+def test_custom_api_signup_uses_configured_web_app(mail, at_terminal, monkeypatch):
+    opened = []
+    monkeypatch.setenv("HARUMI_PLATFORM_URL", "http://localhost:3000")
+    monkeypatch.setattr(cli.webbrowser, "open", lambda url: opened.append(url))
+    monkeypatch.setattr(cli.typer, "confirm", lambda *a, **k: True)
+
+    result = runner.invoke(cli.app, ["login", "--signup", "--email", "ana@example.com", "--api-url", "http://localhost:8000/api"], input="123456\n")
+
+    assert result.exit_code == 0, result.output
+    assert opened == ["http://localhost:3000/auth/register?email=ana%40example.com"]
+
+
 def test_an_unknown_email_says_so_in_words_and_offers_signup(monkeypatch):
     def refused(cfg, email, sign_up=False, transport=None):
         raise ApiError(422, "Signups not allowed for otp")

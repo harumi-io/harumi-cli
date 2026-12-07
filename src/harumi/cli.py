@@ -1199,6 +1199,12 @@ def login(
         console.print(f"Already logged in as [bold]{email}[/bold]{_on(config.environment)}.")
     else:
         if signup:
+            if (config.api_url.rstrip("/") != env.api_url.rstrip("/")
+                    and config.platform_url.rstrip("/") == env.platform_url.rstrip("/")):
+                _fail(
+                    "Signup needs the matching web app for your custom API. "
+                    "Set HARUMI_PLATFORM_URL and run harumi login --signup again."
+                )
             signup_url = f"{config.platform_url.rstrip('/')}/auth/register?{urlencode({'email': email})}"
             if not interactive.is_interactive():
                 _fail(f"Create your account in a browser: {escape(signup_url)}. Then run harumi login.")
