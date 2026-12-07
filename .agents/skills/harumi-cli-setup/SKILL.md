@@ -126,7 +126,7 @@ harumi login --signup     # brand-new email — creates the account first
 
 **Never try to automate this.** `harumi login` emails a one-time code and prompts for it interactively (and prompts for the email if `--email` is omitted). Ask the user to run it in their terminal and tell you when it's done. Suggest they type `! harumi login` in the Claude Code prompt so the output lands in the conversation.
 
-Use `--signup` the **first** time a given email logs in. Plain `harumi login` on an unknown email fails with `HTTP 422: Signups not allowed for otp`; the CLI detects this case and tells the user to retry with `--signup`.
+Use `--signup` the **first** time a given email logs in. It opens browser registration: submit the form with the same email, then enter the emailed code in the terminal rather than the browser. Without a terminal it prints the registration URL and exits; the user can register there and then run `harumi login`. Plain `harumi login` on an unknown email reports that the account does not exist and suggests `--signup`.
 
 Logging in also, best-effort:
 

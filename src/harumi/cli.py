@@ -157,9 +157,11 @@ import re
 import shlex
 import subprocess
 import sys
+import webbrowser
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable, NoReturn, Optional
+from urllib.parse import urlencode
 
 import httpx
 import pydantic
@@ -1169,7 +1171,7 @@ def _handle_errors(fn):
 def login(
     email: Optional[str] = typer.Option(None, help="Account email. Prompted if omitted."),
     signup: bool = typer.Option(
-        False, "--signup", help="Create a new account for this email before sending the code."
+        False, "--signup", help="Create an account in the browser, then log in."
     ),
     api_url: Optional[str] = _API_URL,
     git_url: Optional[str] = _GIT_URL,
@@ -1196,18 +1198,37 @@ def login(
     if _session_still_works(config, email):
         console.print(f"Already logged in as [bold]{email}[/bold]{_on(config.environment)}.")
     else:
-        try:
-            auth.request_otp(config, email, sign_up=signup)
-        except ApiError as exc:
-            # This matches the server's English wording. If that wording changes the match
-            # simply fails and the raw error is shown, which is a worse message, not a wrong one.
-            if not signup and exc.status_code == 422 and "signups not allowed" in str(exc).lower():
+        if signup:
+            if (config.api_url.rstrip("/") != env.api_url.rstrip("/")
+                    and config.platform_url.rstrip("/") == env.platform_url.rstrip("/")):
                 _fail(
-                    f"There is no Harumi account for {escape(email)} yet. New here? "
-                    "Run [bold]harumi login --signup[/bold] to create one."
+                    "Signup needs the matching web app for your custom API. "
+                    "Set HARUMI_PLATFORM_URL and run harumi login --signup again."
                 )
-            raise
-        console.print(f"A login code was sent to [bold]{escape(email)}[/bold].")
+            signup_url = f"{config.platform_url.rstrip('/')}/auth/register?{urlencode({'email': email})}"
+            if not interactive.is_interactive():
+                _fail(f"Create your account in a browser: {escape(signup_url)}. Then run harumi login.")
+            console.print(f"Create your account in a browser: {escape(signup_url)}")
+            try:
+                webbrowser.open(signup_url)
+            except webbrowser.Error:
+                pass  # The printed URL also works on headless machines.
+            console.print("Submit the registration form with the same email, then enter its code here, not in the browser.")
+            if not typer.confirm("Registration submitted?", default=True):
+                _fail("Finish browser signup, then run harumi login.")
+        else:
+            try:
+                auth.request_otp(config, email)
+            except ApiError as exc:
+                # This matches the server's English wording. If that wording changes the match
+                # simply fails and the raw error is shown, which is a worse message, not a wrong one.
+                if exc.status_code == 422 and "signups not allowed" in str(exc).lower():
+                    _fail(
+                        f"There is no Harumi account for {escape(email)} yet. New here? "
+                        "Run [bold]harumi login --signup[/bold] to create one."
+                    )
+                raise
+            console.print(f"A login code was sent to [bold]{escape(email)}[/bold].")
         user = _verify_code(config, email)
         console.print(
             f"[bold green]Logged in[/bold green] as {escape(user.email or email)}{_on(config.environment)}."
