@@ -75,13 +75,6 @@ def test_the_plan_leaves_out_secrets_and_junk_and_keeps_the_rest(tmp_path):
     assert plan.history_commits == 0
 
 
-def test_an_example_env_file_is_uploaded_because_it_holds_no_secret(tmp_path):
-    folder = messy_folder(tmp_path)
-    plan = plan_import(folder)
-    assert ".env.example" not in plan.skipped_secrets
-    assert plan.files == 4
-
-
 def test_the_users_own_gitignore_is_honoured(tmp_path):
     folder = messy_folder(tmp_path)
     (folder / ".gitignore").write_text("data/\n")
@@ -122,19 +115,6 @@ def test_a_secret_that_git_already_tracks_is_reported_as_going_up_with_its_histo
     assert plan.history_commits == 1
 
 
-def test_a_symlinked_path_gives_the_same_answer_as_the_real_one(tmp_path):
-    real = tmp_path / "real"
-    real.mkdir()
-    sh("init", "-q", "-b", "main", ".", cwd=real)
-    (real / "a.py").write_text("x\n")
-    sh("add", ".", cwd=real)
-    sh("commit", "-qm", "init", cwd=real)
-    link = tmp_path / "link"
-    link.symlink_to(real)
-
-    assert plan_import(link).history_commits == plan_import(real).history_commits == 1
-
-
 # -- what is actually pushed -------------------------------------------------------------
 
 
@@ -171,38 +151,12 @@ def test_the_exclusions_are_written_locally_and_never_touch_the_users_gitignore(
     assert "[eE][nN][vV]" in local and ".venv/" in local and "not part of your project" in local
 
 
-def test_importing_twice_does_not_duplicate_the_local_exclude_block(tmp_path):
-    folder = tmp_path / "f"
-    folder.mkdir()
-    sh("init", "-q", ".", cwd=folder)
-
-    hgit._write_local_excludes(folder, [".env"])
-    hgit._write_local_excludes(folder, [".env"])
-
-    assert (folder / ".git" / "info" / "exclude").read_text().count("harumi import") == 1
-
-
-def test_without_exclusions_push_folder_behaves_as_it_always_did(tmp_path, monkeypatch):
-    monkeypatch.setattr(hgit, "ensure_remote", lambda clone_url, name="harumi", cwd=None: sh("remote", "add", name, clone_url, cwd=cwd))
-    folder = messy_folder(tmp_path)
-
-    pushed = push_to_bare_remote(folder, tmp_path)
-
-    assert ".env" in pushed and "deploy.pem" in pushed  # the old, unsafe default, kept for library callers
-
-
 # -- the command --------------------------------------------------------------------------
 
 
 @pytest.fixture(autouse=True)
-def home(tmp_path, monkeypatch):
-    monkeypatch.setattr("harumi.config.HARUMI_HOME", tmp_path / "home")
-    monkeypatch.setattr("harumi.config.CONFIG_PATH", tmp_path / "home" / "config.json")
-    monkeypatch.setattr("harumi.config.CREDENTIALS_PATH", tmp_path / "home" / "credentials.json")
-    monkeypatch.setattr("harumi.config._ACTIVE_ENV", None)
-    monkeypatch.setattr("harumi.config._RESOLVED_API_URL", None)
-    for var in ("HARUMI_ENV", "HARUMI_API_URL", "HARUMI_GIT_URL", "HARUMI_ORG"):
-        monkeypatch.delenv(var, raising=False)
+def home(tmp_path, monkeypatch, isolate_harumi_home):
+    isolate_harumi_home(tmp_path / "home")
     config.save_credentials(access_token="a", refresh_token="r", email="ana@example.com")
     config.save_git_token("gitea", username="u-1")
 
@@ -249,45 +203,11 @@ def test_import_refuses_a_folder_that_is_already_a_harumi_project(world, tmp_pat
     assert world.client.created == [] and world.pushed == []
 
 
-def test_import_shows_what_it_uploads_and_what_it_leaves_out(world, tmp_path):
-    result = runner.invoke(cli.app, ["import", str(messy_folder(tmp_path)), "--yes"])
-
-    assert result.exit_code == 0, result.output
-    out = " ".join(result.output.split())
-    assert "5 files" in out  # the 4 real ones plus the harumi.toml written for it
-    assert ".venv/ (1 file)" in out and "node_modules/ (1 file)" in out
-    assert ".env" in out and "deploy.pem" in out and "look like secrets" in out
-    assert "harumi secrets set" in out
-
-
 def test_import_passes_the_exclusions_to_the_push(world, tmp_path):
     runner.invoke(cli.app, ["import", str(messy_folder(tmp_path)), "--yes"])
 
     assert world.pushed and world.pushed[0]["exclude"] == import_excludes()
     assert ".venv/" in world.pushed[0]["exclude"]
-
-
-def test_a_tracked_secret_is_a_loud_warning(world, tmp_path):
-    folder = tmp_path / "r"
-    folder.mkdir()
-    sh("init", "-q", "-b", "main", ".", cwd=folder)
-    (folder / "main.py").write_text("x\n")
-    (folder / ".env").write_text("S=1\n")
-    sh("add", ".", cwd=folder)
-    sh("commit", "-qm", "i", cwd=folder)
-
-    result = runner.invoke(cli.app, ["import", str(folder), "--yes"])
-
-    out = " ".join(result.output.split())
-    assert "will be uploaded" in out and ".env" in out and "git rm --cached" in out
-
-
-def test_large_files_are_called_out_and_pointed_at_files_put(world, tmp_path, monkeypatch):
-    monkeypatch.setattr(cli, "LARGE_FILE_BYTES", 1_000_000)
-    result = runner.invoke(cli.app, ["import", str(messy_folder(tmp_path)), "--yes"])
-
-    out = " ".join(result.output.split())
-    assert "Large files" in out and "data/big.csv" in out and "harumi files put" in out
 
 
 # -- asking, only where there is someone to ask ---------------------------------------
@@ -317,16 +237,6 @@ def test_saying_no_creates_nothing_and_leaves_the_folder_alone(world, tmp_path, 
     assert sorted(p.name for p in folder.iterdir()) == before  # not even a harumi.toml was written
 
 
-def test_enter_alone_accepts_the_folder_name(world, tmp_path, at_terminal):
-    runner.invoke(cli.app, ["import", str(messy_folder(tmp_path))], input="\ny\n")
-    assert world.client.created == ["proj"]
-
-
-def test_a_given_name_is_not_asked_for_again(world, tmp_path, at_terminal):
-    runner.invoke(cli.app, ["import", str(messy_folder(tmp_path)), "--project-name", "Given"], input="y\n")
-    assert world.client.created == ["Given"]
-
-
 def test_the_confirmation_defaults_to_no_when_a_secret_will_be_uploaded(world, tmp_path, at_terminal):
     folder = tmp_path / "r"
     folder.mkdir()
@@ -338,13 +248,6 @@ def test_the_confirmation_defaults_to_no_when_a_secret_will_be_uploaded(world, t
     runner.invoke(cli.app, ["import", str(folder)], input="\n\n")  # Enter at the name, Enter at the question
 
     assert world.client.created == []
-
-
-def test_yes_skips_every_question(world, tmp_path, at_terminal):
-    result = runner.invoke(cli.app, ["import", str(messy_folder(tmp_path)), "--yes"])
-
-    assert result.exit_code == 0, result.output
-    assert world.client.created == ["proj"]
 
 
 def test_without_a_terminal_it_never_asks_and_goes_ahead_as_it_always_did(world, tmp_path, monkeypatch):

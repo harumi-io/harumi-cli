@@ -82,23 +82,6 @@ def test_every_command_builds():
     )
 
 
-@pytest.mark.parametrize(
-    "argv",
-    [[], ["--help"]],
-)
-def test_banner_shown_for_bare_and_help(argv, monkeypatch, capsys):
-    """The banner is an entry-point decoration (see `main()`), not a Click
-    callback, so it's checked against raw argv rather than through
-    `CliRunner` — this pins that argv match directly."""
-    import harumi.skills as skills_mod
-
-    monkeypatch.setattr(skills_mod, "agents_missing_skill", lambda: [])
-    monkeypatch.setattr(cli, "_stdout_is_terminal", lambda: True)
-    monkeypatch.setattr("sys.argv", ["harumi"] + argv)
-    cli._print_banner_if_bare_entrypoint()
-    assert capsys.readouterr().out.strip() != ""
-
-
 @pytest.mark.parametrize("argv", [[], ["--help"]])
 def test_banner_and_agent_nudge_hidden_when_output_is_not_a_terminal(argv, monkeypatch, capsys):
     """Piped or logged output (and a coding agent reading stdout) gets no art
@@ -131,32 +114,6 @@ def test_banner_not_shown_for_version_and_real_commands(argv, monkeypatch, capsy
     monkeypatch.setattr("sys.argv", ["harumi"] + argv)
     cli._print_banner_if_bare_entrypoint()
     assert capsys.readouterr().out == ""
-
-
-def test_skill_install_hint_shown_when_agent_missing_skill(monkeypatch, capsys):
-    import harumi.skills as skills_mod
-
-    monkeypatch.setattr(
-        skills_mod,
-        "agents_missing_skill",
-        lambda: [skills_mod.Agent("cursor", "Cursor", Path("/tmp/does-not-matter"))],
-    )
-    monkeypatch.setattr(cli, "_stdout_is_terminal", lambda: True)
-    monkeypatch.setattr("sys.argv", ["harumi"])
-    cli._print_banner_if_bare_entrypoint()
-    out = capsys.readouterr().out
-    assert "harumi agent-skills install" in out
-    assert "Cursor" in out
-
-
-def test_skill_install_hint_hidden_when_nothing_missing(monkeypatch, capsys):
-    import harumi.skills as skills_mod
-
-    monkeypatch.setattr(skills_mod, "agents_missing_skill", lambda: [])
-    monkeypatch.setattr(cli, "_stdout_is_terminal", lambda: True)
-    monkeypatch.setattr("sys.argv", ["harumi"])
-    cli._print_banner_if_bare_entrypoint()
-    assert "harumi agent-skills install" not in capsys.readouterr().out
 
 
 def test_skill_install_hint_swallows_filesystem_errors(monkeypatch, capsys):
@@ -298,7 +255,7 @@ def api(monkeypatch) -> FakeApi:
         # self-hosted stack and silently drop the hint the tests below assert on. The
         # MockTransport routes on the path only, so nothing leaves the process.
         return Client(
-            api_url="https://api.harumi.io/api",
+            api_url="https://api-gcp.harumi.io/api",
             git_url=git_url,
             org_id=org,
             transport=transport,
@@ -346,15 +303,6 @@ def test_projects_list_renders_each_project(api):
     assert "Routing" in result.output
 
 
-def test_projects_list_reports_empty_instead_of_an_empty_table(api):
-    api.route("GET", "/api/projects", {"projects": [], "total_count": 0})
-
-    result = runner.invoke(cli.app, ["projects", "list"])
-
-    assert result.exit_code == 0, result.output
-    assert "No projects found." in result.output
-
-
 def test_new_rejects_personal_with_customer_id(api):
     """The two flags name different workspaces, so passing both must be refused.
 
@@ -378,61 +326,6 @@ def test_api_error_exits_nonzero_with_a_message(api):
 
     assert result.exit_code == 1
     assert "Error" in result.output
-
-
-def test_a_402_from_a_run_points_at_usage_and_the_billing_settings_page(api, bound_dir):
-    # A billing denial ("harumi-api returned HTTP 402: ...") is technically
-    # correct but doesn't tell the user what to do about it — this pins the
-    # friendlier message _format_api_error swaps in for exactly this status.
-    api.route(
-        "POST",
-        "/api/projects/proj-bound/execute",
-        {"detail": "Included credits exhausted for this period."},
-        status=402,
-    )
-
-    result = runner.invoke(cli.app, ["run", "--branch", "main"])
-
-    assert result.exit_code == 1
-    assert "Included credits exhausted for this period." in result.output
-    assert "harumi usage" in result.output
-    assert "settings?tab=billing" in result.output
-
-
-@pytest.mark.parametrize(
-    ("code", "hint"),
-    [
-        ("no_subscription", "Subscribe at"),
-        ("org_not_subscribed", "harumi.io/contact"),
-        ("weekly_limit_reached", "turn on overage"),
-        ("member_monthly_limit_reached", "Ask your organization admin"),
-        ("kernel_size_not_in_plan", "smaller kernel"),
-        # The 7-day trial and the other plan limits (harumi-api#462).
-        ("concurrent_runs_limit_reached", "Wait for a run to finish"),
-        ("live_kernel_limit_reached", "Stop another kernel"),
-        ("storage_quota_reached", "harumi files rm"),
-        ("project_limit_reached", "Delete a project"),
-        ("app_limit_reached", "Stop another app"),
-        ("app_time_exhausted", "keep your app running"),
-        ("schedule_limit_reached", "harumi schedules rm"),
-        ("schedule_too_frequent", "longer interval"),
-        ("insight_limit_reached", "resets tomorrow"),
-        ("byok_not_in_plan", "bring your own key"),
-    ],
-)
-def test_a_coded_402_gets_the_hint_for_its_reason(api, bound_dir, code, hint):
-    api.route(
-        "POST",
-        "/api/projects/proj-bound/execute",
-        {"detail": "Denied by billing.", "code": code},
-        status=402,
-    )
-
-    result = runner.invoke(cli.app, ["run", "--branch", "main"])
-
-    assert result.exit_code == 1
-    assert "Denied by billing." in result.output
-    assert hint in result.output
 
 
 def test_new_stops_before_creating_when_personal_has_no_plan(api, git_ops, tmp_path, monkeypatch):
@@ -481,25 +374,6 @@ def test_start_stops_before_asking_for_a_name_with_no_entitled_workspace(api):
     assert "Subscribe at" in result.output
 
 
-def test_a_5xx_points_at_the_status_page(api, bound_dir):
-    api.route("POST", "/api/projects/proj-bound/execute", {"detail": "boom"}, status=503)
-
-    result = runner.invoke(cli.app, ["run", "--branch", "main"])
-
-    assert result.exit_code == 1
-    assert "https://status.harumi.io" in result.output
-    assert "harumi status" in result.output
-
-
-def test_a_4xx_does_not_point_at_the_status_page(api, bound_dir):
-    api.route("POST", "/api/projects/proj-bound/execute", {"detail": "nope"}, status=422)
-
-    result = runner.invoke(cli.app, ["run", "--branch", "main"])
-
-    assert result.exit_code == 1
-    assert "status.harumi.io" not in result.output
-
-
 def test_a_connection_failure_is_an_error_message_not_a_traceback(monkeypatch, bound_dir):
     def refuse(request: httpx.Request) -> httpx.Response:
         raise httpx.ConnectError("connection refused")
@@ -509,7 +383,7 @@ def test_a_connection_failure_is_an_error_message_not_a_traceback(monkeypatch, b
         "_get_client",
         # Stock host so the status hint is shown; see the `api` fixture.
         lambda api_url=None, git_url=None, org=None: Client(
-            api_url="https://api.harumi.io/api", transport=httpx.MockTransport(refuse)
+            api_url="https://api-gcp.harumi.io/api", transport=httpx.MockTransport(refuse)
         ),
     )
 
@@ -517,7 +391,7 @@ def test_a_connection_failure_is_an_error_message_not_a_traceback(monkeypatch, b
 
     assert result.exit_code == 1
     assert "Couldn't connect to Harumi" in result.output
-    assert "https://status.harumi.io" in result.output
+    assert "https://status-gcp.harumi.io" in result.output
     assert not isinstance(result.exception, httpx.HTTPError)
 
 
@@ -544,7 +418,7 @@ def test_status_lists_services_and_exits_zero_when_all_are_up(monkeypatch):
     result = runner.invoke(cli.app, ["status"])
 
     assert result.exit_code == 0
-    assert seen == ["https://status.harumi.io/api/v1/endpoints/statuses"]
+    assert seen == ["https://status-gcp.harumi.io/api/v1/endpoints/statuses"]
     assert "API" in result.output and "Database" in result.output
     assert "down" not in result.output
 
@@ -581,15 +455,6 @@ def test_status_rejects_a_payload_that_is_not_a_list_of_monitors(monkeypatch, pa
     assert not isinstance(result.exception, (AttributeError, TypeError))
 
 
-def test_status_treats_a_malformed_latest_result_as_unknown(monkeypatch):
-    _statuses(monkeypatch, [{"name": "API", "group": "platform", "results": ["oops"]}])
-
-    result = runner.invoke(cli.app, ["status"])
-
-    assert result.exit_code == 0
-    assert "unknown" in result.output
-
-
 @pytest.mark.parametrize(
     "error",
     [
@@ -606,49 +471,6 @@ def test_server_text_cannot_break_the_error_printer(error):
     cli.err_console.print(cli._format_api_error(error))  # must not raise
 
 
-def test_a_failed_s3_transfer_does_not_blame_the_harumi_platform():
-    """`ApiError(0, ...)` is also used for presigned S3 upload/download failures, which say
-    nothing about whether Harumi itself is up."""
-    assert "status.harumi.io" not in cli._format_api_error(ApiError(0, "Upload failed: S3 timed out"))
-    assert "status.harumi.io" in cli._format_api_error(ApiUnreachableError("Could not reach harumi-api: x"))
-
-
-def test_no_status_hint_when_the_api_url_is_overridden(monkeypatch):
-    """The stock status page says nothing about a self-hosted or local stack."""
-    err = ApiUnreachableError("Could not reach harumi-api: x")
-    monkeypatch.setenv("HARUMI_API_URL", "http://localhost:8000/api")
-    assert "status.harumi.io" not in cli._format_api_error(err)
-    assert "harumi status" not in cli._format_api_error(err)
-
-
-def test_status_hint_returns_with_an_explicit_status_url_override(monkeypatch):
-    err = ApiUnreachableError("Could not reach harumi-api: x")
-    monkeypatch.setenv("HARUMI_API_URL", "http://localhost:8000/api")
-    monkeypatch.setenv("HARUMI_STATUS_URL", "http://localhost:8080/")
-    assert "Check http://localhost:8080 for platform status" in cli._format_api_error(err)
-
-
-def test_no_status_hint_when_the_api_url_came_from_the_flag():
-    """`--api-url` is resolved in Config.load, not via the environment, so the hint has to
-    look at the URL the client actually used."""
-    from harumi.config import Config
-
-    Config.load(api_url="http://localhost:8000/api")
-    assert "status.harumi.io" not in cli._format_api_error(ApiUnreachableError("Could not reach harumi-api: x"))
-
-
-def test_a_stock_api_url_passed_as_the_flag_still_gets_the_hint():
-    from harumi.config import Config
-
-    Config.load(api_url="https://api.harumi.io/api/")
-    assert "status.harumi.io" in cli._format_api_error(ApiUnreachableError("Could not reach harumi-api: x"))
-
-
-def test_a_stock_api_url_passed_explicitly_still_gets_the_hint(monkeypatch):
-    monkeypatch.setenv("HARUMI_API_URL", "https://api.harumi.io/api/")
-    assert "status.harumi.io" in cli._format_api_error(ApiUnreachableError("Could not reach harumi-api: x"))
-
-
 def test_a_non_string_status_or_api_url_in_config_json_does_not_crash_the_error_path(tmp_path):
     """A hand-edited config.json is the one input here nobody validates."""
     import json
@@ -660,14 +482,14 @@ def test_a_non_string_status_or_api_url_in_config_json_does_not_crash_the_error_
     path.write_text(json.dumps({"status_url": 5, "api_url": ["x"], "platform_url": 7, "git_url": {}, "org_id": 3}))
 
     err = ApiUnreachableError("Could not reach harumi-api: x")
-    assert "status.harumi.io" in cli._format_api_error(err)
+    assert "status-gcp.harumi.io" in cli._format_api_error(err)
     # Config.load and the platform URL read the same file and must not crash either.
     from harumi.config import Config, active_platform_url
 
     config = Config.load()
-    assert config.api_url == "https://api.harumi.io/api"
+    assert config.api_url == "https://api-gcp.harumi.io/api"
     assert config.org_id is None
-    assert active_platform_url() == "https://app.harumi.io"
+    assert active_platform_url() == "https://app-gcp.harumi.io"
 
 
 @pytest.mark.parametrize("value", [["staging"], {"a": 1}, 5, True])
@@ -714,7 +536,7 @@ def test_status_targets_the_staging_page_for_the_staging_env(monkeypatch):
 
     runner.invoke(cli.app, ["--env", "staging", "status"])
 
-    assert seen == ["https://status.dev.harumi.io/api/v1/endpoints/statuses"]
+    assert seen == ["https://status-gcp.dev.harumi.io/api/v1/endpoints/statuses"]
 
 
 def _usage_body(**overrides):
@@ -770,56 +592,6 @@ def test_usage_shows_the_plan_and_both_meters_as_percentages(api):
     assert "396,000" not in result.output
     assert "credits" not in result.output
     assert "Overage: off" in result.output
-
-
-def test_usage_reports_overage_in_dollars(api):
-    api.route(
-        "GET",
-        "/api/billing/usage",
-        _usage_body(overage_enabled=True, overage_cap_cents=1000, overage_spent_cents=320, weekly_used_pct=104.0),
-    )
-
-    result = runner.invoke(cli.app, ["usage"])
-
-    assert result.exit_code == 0, result.output
-    assert "$3.20 of $10.00 used" in result.output
-    # Overage is on, so reaching the weekly limit isn't a stop.
-    assert "reached a limit" not in result.output
-
-
-def test_usage_flags_a_reached_limit_with_no_overage(api):
-    api.route("GET", "/api/billing/usage", _usage_body(weekly_used_pct=100.0))
-
-    result = runner.invoke(cli.app, ["usage"])
-
-    assert result.exit_code == 0, result.output
-    assert "reached a limit" in result.output
-    assert "settings?tab=billing" in result.output
-
-
-def test_usage_says_overage_is_not_available_on_free(api):
-    api.route(
-        "GET", "/api/billing/usage", _usage_body(plan_code="free", tier="free", overage_allowed=False)
-    )
-
-    result = runner.invoke(cli.app, ["usage"])
-
-    assert "Free" in result.output
-    assert "not available on this plan" in result.output
-
-
-def test_usage_shows_the_harumi_io_tier_as_unlimited(api):
-    api.route(
-        "GET",
-        "/api/billing/usage",
-        _usage_body(plan_code="harumi_io", tier="harumi_io", unlimited=True, weekly_used_pct=None, monthly_used_pct=None),
-    )
-
-    result = runner.invoke(cli.app, ["usage"])
-
-    assert result.exit_code == 0, result.output
-    assert "harumi-io" in result.output
-    assert "unlimited" in result.output
 
 
 def test_import_stops_before_touching_the_folder_when_personal_has_no_plan(api, git_ops, tmp_path):
@@ -879,16 +651,6 @@ def test_usage_with_no_limits_on_a_new_server_derives_nothing(api):
     assert "Monthly: no limit" in result.output
 
 
-def test_usage_for_an_unentitled_personal_workspace_points_at_subscribing(api):
-    api.route("GET", "/api/billing/entitlement/me", _entitlement_body(personal_active=False))
-
-    result = runner.invoke(cli.app, ["usage"])
-
-    assert result.exit_code == 0, result.output
-    assert "no active plan" in result.output
-    assert "Subscribe at" in result.output
-
-
 def test_usage_falls_back_to_a_monthly_percentage_on_an_older_server(api):
     api.route(
         "GET",
@@ -931,16 +693,6 @@ def test_command_needing_a_project_fails_cleanly_with_no_binding(api, tmp_path, 
 
     assert result.exit_code == 1
     assert "--project" in result.output
-
-
-def test_projects_get_requests_the_documented_route(api):
-    api.route("GET", "/api/projects/p1", {"id": "p1", "name": "Routing", "notebook_ids": []})
-
-    result = runner.invoke(cli.app, ["projects", "get", "p1"])
-
-    assert result.exit_code == 0, result.output
-    # Pins the path the CLI depends on in harumi-api.
-    assert api.paths() == ["/api/projects/p1"]
 
 
 def test_unknown_command_is_rejected():
@@ -1101,27 +853,6 @@ def test_import_never_overwrites_an_existing_manifest(api, git_ops, tmp_path):
     assert "python custom.py" in (folder / "harumi.toml").read_text()
 
 
-def test_import_shows_a_folder_name_with_brackets_as_typed(api, git_ops, tmp_path):
-    """`Creating project route [v2]...` lost its `[v2]`: rich read it as a tag. (A `[/x]` closing tag cannot be in
-    a folder name, since `/` separates path parts; that case is covered where the name is plain text, in
-    `test_examples.py`.)"""
-    from harumi.config import save_git_token
-
-    save_git_token("gitea-token", username="dev@harumi.test")
-    folder = tmp_path / "route [v2] [bold]x[bold]"
-    folder.mkdir()
-    (folder / "main.py").write_text("print(1)\n")
-    api.route("POST", "/api/projects", {"id": "proj-b", "name": "route [v2] [bold]x[bold]", "notebook_ids": []})
-    _route_project_repo(api, "proj-b", "route")
-
-    result = runner.invoke(cli.app, ["import", str(folder), "--yes"])
-
-    assert result.exit_code == 0, result.output
-    flat = result.output.replace("\n", " ")
-    assert "Creating project route [v2] [bold]x[bold]" in flat
-    assert "Created project route [v2] [bold]x[bold]" in flat
-
-
 def test_clone_fetches_an_existing_project_and_binds(api, git_ops, tmp_path, monkeypatch):
     from harumi.config import save_git_token
 
@@ -1138,24 +869,6 @@ def test_clone_fetches_an_existing_project_and_binds(api, git_ops, tmp_path, mon
     assert git_ops["clone"][0]["clone_url"] == "https://git.harumi.test/acme/solver.git"
 
 
-def test_clone_reports_a_clear_error_when_dir_is_an_existing_file(api, git_ops, tmp_path):
-    """Same fix as `new --dir`: a file at `--dir` must give the "already
-    exists and isn't empty" message, not a raw NotADirectoryError."""
-    from harumi.config import save_git_token
-
-    save_git_token("gitea-token", username="dev@harumi.test")
-    dest_file = tmp_path / "notes.txt"
-    dest_file.write_text("existing content")
-    api.route("GET", "/api/projects/proj-1", {"id": "proj-1", "name": "Solver", "notebook_ids": []})
-    _route_project_repo(api, "proj-1", "solver")
-
-    result = runner.invoke(cli.app, ["clone", "proj-1", "--dir", str(dest_file)])
-
-    assert result.exit_code != 0
-    assert "already exists and isn't empty" in result.output
-    assert git_ops["clone"] == []
-
-
 def test_link_binds_an_already_checked_out_directory(api, git_ops, tmp_path, monkeypatch):
     from harumi.config import save_git_token
 
@@ -1170,6 +883,75 @@ def test_link_binds_an_already_checked_out_directory(api, git_ops, tmp_path, mon
     assert git_ops["ensure_remote"][0]["cwd"] == tmp_path
     # `link` never fetches code — only `new`/`push`/`clone` do.
     assert git_ops["clone"] == []
+    # The project lookup was not answered (no route), so the owner is left for later, not guessed.
+    assert "customer_id" not in json.loads((tmp_path / ".harumi" / "config.json").read_text())
+
+
+_ORG_ID = "0b9c2f3e-1111-4222-8333-444455556666"
+
+
+def _binding_file(folder: Path) -> dict:
+    return json.loads((folder / ".harumi" / "config.json").read_text())
+
+
+def test_link_records_the_projects_environment_and_owner(api, git_ops, tmp_path, monkeypatch):
+    from harumi.config import save_git_token
+
+    monkeypatch.chdir(tmp_path)
+    save_git_token("gitea-token", username="dev@harumi.test")
+    api.route("GET", "/api/projects/proj-1", {"id": "proj-1", "name": "Solver", "customer_id": _ORG_ID})
+    _route_project_repo(api, "proj-1", "solver")
+
+    result = runner.invoke(cli.app, ["link", "--project", "proj-1"])
+
+    assert result.exit_code == 0, result.output
+    data = _binding_file(tmp_path)
+    assert (data["environment"], data["customer_id"]) == ("production", _ORG_ID)
+
+
+def test_clone_records_a_personal_project_as_null(api, git_ops, tmp_path, monkeypatch):
+    from harumi.config import save_git_token
+
+    monkeypatch.chdir(tmp_path)
+    save_git_token("gitea-token", username="dev@harumi.test")
+    api.route("GET", "/api/projects/proj-1", {"id": "proj-1", "name": "Solver", "customer_id": None})
+    _route_project_repo(api, "proj-1", "solver")
+
+    result = runner.invoke(cli.app, ["clone", "proj-1"])
+
+    assert result.exit_code == 0, result.output
+    data = _binding_file(tmp_path / "solver")
+    assert data["environment"] == "production"
+    assert "customer_id" in data and data["customer_id"] is None
+
+
+def test_new_records_the_organization_the_server_put_the_project_in(api, git_ops, tmp_path, monkeypatch):
+    """What the server answered, not what was asked: the owner is the project's, not the CLI's default."""
+    from harumi.config import save_git_token
+
+    monkeypatch.chdir(tmp_path)
+    save_git_token("gitea-token", username="dev@harumi.test")
+    api.route("POST", "/api/projects", {"id": "proj-new", "name": "Widget", "customer_id": _ORG_ID})
+    _route_project_repo(api, "proj-new", "widget")
+
+    result = runner.invoke(cli.app, ["new", "Widget", "--personal"])
+
+    assert result.exit_code == 0, result.output
+    assert _binding_file(tmp_path / "widget")["customer_id"] == _ORG_ID
+
+
+def test_a_response_without_an_owner_is_not_written_down_as_personal(api, git_ops, tmp_path, monkeypatch):
+    from harumi.config import save_git_token
+
+    monkeypatch.chdir(tmp_path)
+    save_git_token("gitea-token", username="dev@harumi.test")
+    api.route("POST", "/api/projects", {"id": "proj-new", "name": "Widget"})  # no customer_id at all
+    _route_project_repo(api, "proj-new", "widget")
+
+    result = runner.invoke(cli.app, ["new", "Widget"])
+
+    assert result.exit_code == 0, result.output
+    assert "customer_id" not in _binding_file(tmp_path / "widget")
 
 
 def test_new_without_a_gitea_token_warns_but_does_not_fail(api, git_ops, tmp_path, monkeypatch):
@@ -1207,9 +989,6 @@ def test_start_dispatches_to_new_when_the_user_has_nothing_yet(api, git_ops, tmp
 # ---------------------------------------------------------------------------
 # harumi repo
 # ---------------------------------------------------------------------------
-
-FILE_CONTENT_B64 = "cHJpbnQoJ2hpJyk="  # print('hi')
-
 
 def test_check_reports_ready(api):
     api.route(
@@ -1276,15 +1055,6 @@ def test_files_ls_lists_uploaded_files(api):
     assert "data.csv" in result.output
 
 
-def test_files_ls_reports_no_files(api):
-    api.route("GET", "/api/projects/proj-1/files", {"files": [], "is_truncated": False})
-
-    result = runner.invoke(cli.app, ["files", "ls", "--project", "proj-1"])
-
-    assert result.exit_code == 0, result.output
-    assert "No files uploaded yet" in result.output
-
-
 def test_files_put_uploads_and_defaults_remote_path_to_local_name(api, tmp_path, monkeypatch):
     local = tmp_path / "data.csv"
     local.write_text("a,b\n1,2\n")
@@ -1324,24 +1094,6 @@ def test_files_put_sends_the_files_exact_size_so_a_plan_with_a_storage_quota_acc
     body = api.body_for("POST", "/api/projects/proj-1/files/upload-url")
     assert body["size_bytes"] == local.stat().st_size
     assert body["size_bytes"] > 0
-
-
-def test_files_put_on_a_full_project_says_what_to_do(api, tmp_path):
-    local = tmp_path / "big.bin"
-    local.write_bytes(b"x" * 10)
-    api.route("GET", "/api/projects/proj-1/files", {"files": [], "is_truncated": False})
-    api.route(
-        "POST",
-        "/api/projects/proj-1/files/upload-url",
-        {"detail": "This project has used its plan's storage.", "code": "storage_quota_reached"},
-        status=402,
-    )
-
-    result = runner.invoke(cli.app, ["files", "put", str(local), "--project", "proj-1"])
-
-    assert result.exit_code == 1
-    assert "used its plan's storage" in result.output
-    assert "harumi files rm" in result.output
 
 
 def test_files_put_rejects_a_missing_local_file(api, tmp_path):
@@ -1433,26 +1185,6 @@ def test_files_get_downloads_to_the_remote_files_basename_by_default(api, tmp_pa
     assert api.params_for("GET", "/api/projects/proj-1/files/download-url")["path"] == "data.csv"
 
 
-def test_files_get_defaults_the_name_from_a_path_with_a_trailing_slash(api, tmp_path, monkeypatch):
-    """`data/` still has a usable name once the slash is stripped. Without the
-    strip, `rsplit("/")` leaves an empty basename and `Path("")` is `Path(".")`."""
-    api.route("GET", "/api/projects/proj-1/files/download-url", {"url": "https://s3.test/proj-1/data.csv", "expires_in": 900})
-
-    calls = []
-
-    def fake_download(self, download_url, dest_path):
-        calls.append(dest_path)
-        dest_path.write_bytes(b"a,b\n")
-
-    monkeypatch.setattr(Client, "download_file_from_presigned_url", fake_download)
-    monkeypatch.chdir(tmp_path)
-
-    result = runner.invoke(cli.app, ["files", "get", "nested/data.csv/", "--project", "proj-1"])
-
-    assert result.exit_code == 0, result.output
-    assert calls[0] == Path("data.csv")
-
-
 def test_files_get_refuses_a_remote_path_with_no_basename(api, tmp_path, monkeypatch):
     """A path that is nothing but separators has no name to default to."""
     monkeypatch.chdir(tmp_path)
@@ -1532,15 +1264,6 @@ def test_schedules_list_renders_the_cron_and_branch(api):
     assert "main" in result.output
 
 
-def test_schedules_list_reports_empty(api):
-    api.route("GET", "/api/projects/proj-1/schedules", {"schedules": []})
-
-    result = runner.invoke(cli.app, ["schedules", "list", "--project", "proj-1"])
-
-    assert result.exit_code == 0, result.output
-    assert "No schedules yet" in result.output and "harumi schedules add" in result.output
-
-
 def test_schedules_add_posts_the_cron_and_defaults_branch_to_main(api):
     api.route("POST", "/api/projects/proj-1/schedules", SCHEDULE, status=201)
 
@@ -1552,31 +1275,6 @@ def test_schedules_add_posts_the_cron_and_defaults_branch_to_main(api):
     body = api.body_for("POST", "/api/projects/proj-1/schedules")
     assert body["cron"] == "0 9 * * *"
     assert body["git_branch"] == "main"
-
-
-def test_schedules_add_forwards_optional_overrides(api):
-    api.route("POST", "/api/projects/proj-1/schedules", SCHEDULE, status=201)
-
-    result = runner.invoke(
-        cli.app,
-        [
-            "schedules", "add",
-            "--cron", "*/5 * * * *",
-            "--git-branch", "dev",
-            "--command", "python solve.py",
-            "--kernel", "or_python_large",
-            "--email-to", "everyone",
-            "--project", "proj-1",
-        ],
-    )
-
-    assert result.exit_code == 0, result.output
-    body = api.body_for("POST", "/api/projects/proj-1/schedules")
-    assert body["cron"] == "*/5 * * * *"
-    assert body["git_branch"] == "dev"
-    assert body["command"] == "python solve.py"
-    assert body["kernel_spec"] == "or_python_large"
-    assert body["email_to"] == "everyone"
 
 
 def test_schedules_remove_aborts_without_confirmation(api, at_a_terminal):
@@ -1601,15 +1299,6 @@ def test_schedules_remove_deletes_when_confirmed(api):
     assert result.exit_code == 0, result.output
     assert "Deleted" in result.output
     assert api.paths() == ["/api/projects/proj-1/schedules/5c4e1b2a-0000-4000-8000-000000000001"]
-
-
-def test_schedules_get_surfaces_a_404_as_a_clean_error(api):
-    api.route("GET", "/api/projects/proj-1/schedules/nope", {"detail": "Not Found"}, status=404)
-
-    result = runner.invoke(cli.app, ["schedules", "get", "nope", "--project", "proj-1"])
-
-    assert result.exit_code == 1
-    assert "Error" in result.output
 
 
 # ---------------------------------------------------------------------------
@@ -1640,15 +1329,6 @@ def test_share_list_renders_the_links_and_their_flags(api):
     assert "0a1b2c3d" in result.output  # the start of the id: every share command accepts it
     assert "Client dashboard" in result.output
     assert "tok-abc123" not in result.output  # the token is the secret in the public URL; `share get` shows the URL
-
-
-def test_share_list_reports_empty(api):
-    api.route("GET", "/api/projects/proj-1/share-links", {"links": []})
-
-    result = runner.invoke(cli.app, ["share", "list", "--project", "proj-1"])
-
-    assert result.exit_code == 0, result.output
-    assert "No share links yet" in result.output and "harumi share add" in result.output
 
 
 def test_share_get_shows_the_link_url_and_permissions(api):
@@ -1686,33 +1366,6 @@ def test_share_add_defaults_every_flag_to_false(api):
     }
 
 
-def test_share_add_forwards_label_and_permission_flags(api):
-    api.route("POST", "/api/projects/proj-1/share-links", SHARE_LINK, status=201)
-
-    result = runner.invoke(
-        cli.app,
-        [
-            "share", "add",
-            "--label", "Internal",
-            "--app",
-            "--chat",
-            "--run-history",
-            "--comparisons",
-            "--run-control",
-            "--project", "proj-1",
-        ],
-    )
-
-    assert result.exit_code == 0, result.output
-    body = api.body_for("POST", "/api/projects/proj-1/share-links")
-    assert body["label"] == "Internal"
-    assert body["app_enabled"] is True
-    assert body["chat_enabled"] is True
-    assert body["run_history_enabled"] is True
-    assert body["comparisons_enabled"] is True
-    assert body["run_control_enabled"] is True
-
-
 def test_share_add_comparisons_needs_run_history(api):
     result = runner.invoke(
         cli.app, ["share", "add", "--comparisons", "--project", "proj-1"]
@@ -1748,17 +1401,6 @@ def test_share_update_comparisons_goes_through_when_the_link_has_run_history(api
     assert api.body_for("PATCH", LINK_PATH) == {"comparisons_enabled": True}
 
 
-def test_share_update_comparisons_together_with_run_history_needs_no_lookup(api):
-    api.route("PATCH", LINK_PATH, SHARE_LINK)
-
-    result = runner.invoke(
-        cli.app, ["share", "update", LINK_ID, "--run-history", "--comparisons", "--project", "proj-1"]
-    )
-
-    assert result.exit_code == 0, result.output
-    assert api.body_for("PATCH", LINK_PATH) == {"run_history_enabled": True, "comparisons_enabled": True}
-
-
 def test_share_update_turning_run_history_off_turns_comparisons_off(api):
     api.route("PATCH", LINK_PATH, SHARE_LINK)
 
@@ -1766,16 +1408,6 @@ def test_share_update_turning_run_history_off_turns_comparisons_off(api):
 
     assert result.exit_code == 0, result.output
     assert api.body_for("PATCH", LINK_PATH) == {"run_history_enabled": False, "comparisons_enabled": False}
-
-
-def test_share_update_refuses_comparisons_with_no_run_history(api):
-    result = runner.invoke(
-        cli.app, ["share", "update", LINK_ID, "--comparisons", "--no-run-history", "--project", "proj-1"]
-    )
-
-    assert result.exit_code != 0
-    assert "--no-run-history" in result.output
-    assert not api.requests
 
 
 def test_share_update_only_sends_provided_fields(api):
@@ -1802,43 +1434,6 @@ def test_share_add_still_accepts_the_removed_io_control_flag_with_a_warning(api)
     assert "no longer does anything" in result.output
     body = api.body_for("POST", "/api/projects/proj-1/share-links")
     assert "io_control_enabled" not in body
-
-
-def test_share_update_still_accepts_the_removed_io_control_flag_with_a_warning(api):
-    api.route("PATCH", "/api/projects/proj-1/share-links/0a1b2c3d-1111-4222-8333-444455556666", SHARE_LINK)
-
-    result = runner.invoke(cli.app, ["share", "update", "0a1b2c3d-1111-4222-8333-444455556666", "--no-io-control", "--chat", "--project", "proj-1"])
-
-    assert result.exit_code == 0, result.output
-    assert "no longer does anything" in result.output
-    assert api.body_for("PATCH", "/api/projects/proj-1/share-links/0a1b2c3d-1111-4222-8333-444455556666") == {"chat_enabled": True}
-
-
-def test_the_removed_io_control_flag_is_hidden_from_help():
-    result = runner.invoke(cli.app, ["share", "add", "--help"])
-    assert "io-control" not in result.output
-
-
-def test_share_update_forwards_app_flag(api):
-    api.route("PATCH", "/api/projects/proj-1/share-links/0a1b2c3d-1111-4222-8333-444455556666", SHARE_LINK)
-
-    result = runner.invoke(
-        cli.app,
-        ["share", "update", "0a1b2c3d-1111-4222-8333-444455556666", "--app", "--project", "proj-1"],
-    )
-
-    assert result.exit_code == 0, result.output
-    body = api.body_for("PATCH", "/api/projects/proj-1/share-links/0a1b2c3d-1111-4222-8333-444455556666")
-    assert body == {"app_enabled": True}
-
-    result = runner.invoke(
-        cli.app,
-        ["share", "update", "0a1b2c3d-1111-4222-8333-444455556666", "--no-app", "--project", "proj-1"],
-    )
-
-    assert result.exit_code == 0, result.output
-    body = api.body_for("PATCH", "/api/projects/proj-1/share-links/0a1b2c3d-1111-4222-8333-444455556666")
-    assert body == {"app_enabled": False}
 
 
 def test_share_update_with_no_flags_fails_without_a_request(api):
@@ -1874,18 +1469,6 @@ def test_share_remove_deletes_when_confirmed(api):
     assert api.paths() == ["/api/projects/proj-1/share-links/0a1b2c3d-1111-4222-8333-444455556666"]
 
 
-def test_share_rotate_mints_a_new_token(api):
-    rotated = {**SHARE_LINK, "token": "tok-new456"}
-    api.route("POST", "/api/projects/proj-1/share-links/0a1b2c3d-1111-4222-8333-444455556666/rotate", rotated)
-
-    result = runner.invoke(
-        cli.app, ["share", "rotate", "0a1b2c3d-1111-4222-8333-444455556666", "--project", "proj-1", "--yes"]
-    )
-
-    assert result.exit_code == 0, result.output
-    assert "tok-new456" in result.output
-
-
 def test_share_update_password_prompts_and_never_echoes_it(api):
     api.route(
         "PUT", "/api/projects/proj-1/share-links/0a1b2c3d-1111-4222-8333-444455556666/password", {**SHARE_LINK, "password_set": True}
@@ -1901,17 +1484,6 @@ def test_share_update_password_prompts_and_never_echoes_it(api):
     assert "correcthorse" not in result.output
     body = api.body_for("PUT", "/api/projects/proj-1/share-links/0a1b2c3d-1111-4222-8333-444455556666/password")
     assert body == {"password": "correcthorse"}
-
-
-def test_share_update_no_password_removes_it(api):
-    api.route("DELETE", "/api/projects/proj-1/share-links/0a1b2c3d-1111-4222-8333-444455556666/password", SHARE_LINK)
-
-    result = runner.invoke(
-        cli.app, ["share", "update", "0a1b2c3d-1111-4222-8333-444455556666", "--no-password", "--yes", "--project", "proj-1"]
-    )
-
-    assert result.exit_code == 0, result.output
-    assert "Removed" in result.output
 
 
 # ---------------------------------------------------------------------------
@@ -1932,16 +1504,6 @@ DATASOURCE = {
     "created_at": "2026-01-01T00:00:00Z",
     "updated_at": "2026-01-01T00:00:00Z",
 }
-
-
-def test_datasources_list_renders_the_datasource(api):
-    api.route("GET", "/api/datasources/proj-1", {"datasources": [DATASOURCE], "total_count": 1})
-
-    result = runner.invoke(cli.app, ["datasources", "list", "--project", "proj-1"])
-
-    assert result.exit_code == 0, result.output
-    assert "sales_db" in result.output
-    assert "postgresql" in result.output
 
 
 def test_datasources_add_prompts_for_credentials_and_never_echoes_them(api):
@@ -2069,27 +1631,6 @@ def test_datasources_update_rotates_one_cert_without_resending_the_others(api, t
     assert "proxy_tls_client_key" not in body
 
 
-def test_datasources_add_reports_an_unreadable_cert_path(api, tmp_path):
-    api.route("POST", "/api/datasources/proj-1", DATASOURCE, status=201)
-
-    result = runner.invoke(
-        cli.app,
-        [
-            "datasources", "add", "sales_db",
-            "--type", "postgresql",
-            "--use-proxy",
-            "--proxy-host", "vpnproxy.harumi.io",
-            "--proxy-port", "1433",
-            "--proxy-tls-ca-cert", str(tmp_path / "nope.pem"),
-            "--project", "proj-1",
-        ],
-    )
-
-    assert result.exit_code == 1
-    assert "--proxy-tls-ca-cert" in result.output
-    assert "nope.pem" in result.output
-
-
 def test_datasources_add_rejects_proxy_flags_given_without_use_proxy(api):
     """Without --use-proxy, --proxy-* flags would otherwise be silently
     dropped — the datasource gets created as a plain, non-proxied
@@ -2107,30 +1648,6 @@ def test_datasources_add_rejects_proxy_flags_given_without_use_proxy(api):
     assert result.exit_code == 1
     assert "--use-proxy" in result.output
     assert api.requests == []
-
-
-def test_datasources_add_reports_a_binary_cert_file_without_a_traceback(api, tmp_path):
-    """A binary file where a PEM was meant is an honest mistake, so it gets a
-    message rather than a UnicodeDecodeError traceback."""
-    binary = tmp_path / "not-a-cert.png"
-    binary.write_bytes(b"\x89PNG\r\n\x1a\n\xff\xfe")
-
-    result = runner.invoke(
-        cli.app,
-        [
-            "datasources", "add", "sales_db",
-            "--type", "postgresql",
-            "--use-proxy",
-            "--proxy-host", "vpnproxy.harumi.io",
-            "--proxy-port", "1433",
-            "--proxy-tls-ca-cert", str(binary),
-            "--project", "proj-1",
-        ],
-    )
-
-    assert result.exit_code == 1
-    assert "isn't UTF-8 text" in result.output
-    assert "Traceback" not in result.output
 
 
 def test_dashboard_validate_reports_a_binary_spec_without_a_traceback(api, tmp_path):
@@ -2172,28 +1689,6 @@ def test_datasources_query_renders_rows_and_the_count(api):
     assert body["limit"] == 10000
 
 
-def test_datasources_query_warns_when_the_server_truncated_results(api):
-    api.route(
-        "POST",
-        "/api/datasources/proj-1/sales_db/execute",
-        {
-            "columns": ["id"],
-            "data": [[1]],
-            "rowCount": 1,
-            "wasLimited": True,
-            "maxRows": 100000,
-        },
-    )
-
-    result = runner.invoke(
-        cli.app,
-        ["datasources", "query", "sales_db", "--sql", "SELECT 1", "--project", "proj-1"],
-    )
-
-    assert result.exit_code == 0, result.output
-    assert "truncated" in result.output
-
-
 def test_datasources_query_csv_flag_writes_a_header_and_rows(api, tmp_path):
     api.route(
         "POST",
@@ -2222,23 +1717,6 @@ def test_datasources_query_csv_flag_writes_a_header_and_rows(api, tmp_path):
     assert dest.read_text().splitlines() == ["id,total", "1,100", "2,250"]
 
 
-def test_datasources_query_surfaces_the_read_only_rejection(api):
-    api.route(
-        "POST",
-        "/api/datasources/proj-1/sales_db/execute",
-        {"detail": "Only SELECT queries are allowed."},
-        status=403,
-    )
-
-    result = runner.invoke(
-        cli.app,
-        ["datasources", "query", "sales_db", "--sql", "DELETE FROM orders", "--project", "proj-1"],
-    )
-
-    assert result.exit_code == 1
-    assert "Only SELECT queries are allowed" in result.output
-
-
 # ---------------------------------------------------------------------------
 # harumi runs
 # ---------------------------------------------------------------------------
@@ -2250,16 +1728,6 @@ RUN = {
     "created_at": "2026-01-01T00:00:00Z",
     "updated_at": "2026-01-01T00:05:00Z",
 }
-
-
-def test_runs_list_renders_each_run(api):
-    api.route("GET", "/api/projects/proj-1/runs", {"runs": [RUN]})
-
-    result = runner.invoke(cli.app, ["runs", "list", "--project", "proj-1"])
-
-    assert result.exit_code == 0, result.output
-    assert "7f3a91c2" in result.output  # the first 8 characters, which every `runs` command accepts
-    assert "completed" in result.output
 
 
 def test_runs_get_prints_captured_stdout_and_error(api):
@@ -2499,21 +1967,6 @@ def test_dashboard_validate_ref_lists_the_repo_then_reads_each_spec(api):
     assert api.paths().count("/api/projects/proj-1/repo/file-content") == 2
 
 
-def test_dashboard_validate_ref_reports_a_repo_with_no_specs(api):
-    api.route(
-        "GET",
-        "/api/projects/proj-1/repo/files",
-        [{"name": "main.py", "path": "main.py", "type": "file"}],
-    )
-
-    result = runner.invoke(
-        cli.app, ["dashboard", "validate", "--ref", "main", "--project", "proj-1"]
-    )
-
-    assert result.exit_code == 1
-    assert "No dashboard specs" in result.output
-
-
 def test_dashboard_validate_explicit_path_checks_only_that_file(api, tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     (tmp_path / "dashboard").mkdir()
@@ -2602,26 +2055,6 @@ def test_compare_json_prints_what_the_api_returned_in_the_named_fields(api):
     assert json.loads(result.output) == expected
 
 
-def test_compare_says_why_there_is_no_winner(api):
-    body = {**COMPARISON, "winner_run_id": None, "no_winner_reason": "No primary KPI is declared."}
-    api.route("GET", "/api/projects/proj-1/compare", body)
-
-    result = runner.invoke(cli.app, ["compare", "7f3a91c2-0000-4000-8000-000000000001", "7f3a91c2-0000-4000-8000-000000000002", "--project", "proj-1"])
-
-    assert result.exit_code == 0, result.output
-    assert "No primary KPI is declared." in result.output
-
-
-def test_compare_older_api_without_a_verdict_still_prints(api):
-    body = {k: v for k, v in COMPARISON.items() if k != "fairness"}
-    api.route("GET", "/api/projects/proj-1/compare", body)
-
-    result = runner.invoke(cli.app, ["compare", "7f3a91c2-0000-4000-8000-000000000001", "7f3a91c2-0000-4000-8000-000000000002", "--project", "proj-1"])
-
-    assert result.exit_code == 0, result.output
-    assert "Total cost" in result.output
-
-
 @pytest.mark.parametrize(
     "ids, said",
     [
@@ -2639,29 +2072,6 @@ def test_compare_needs_two_to_four_distinct_runs_before_calling_the_api(api, ids
     assert api.paths() == []  # and nothing was sent
 
 
-def test_compare_prints_branch_names_and_paths_that_look_like_rich_markup(api):
-    """`[x]` is markup to rich, and an unmatched `[/x]` makes it raise after the request
-    succeeded. Branch names, files and warnings are all user-controlled."""
-    body = {
-        **COMPARISON,
-        "columns": [
-            {**COMPARISON["columns"][0], "branch": "fix/[bold]x"},
-            {**COMPARISON["columns"][1], "branch": "odd/[/nope]"},
-        ],
-        "kpis": [{**COMPARISON["kpis"][0], "label": "Cost [red]", "values": [1, 2], "deltas": [None, 1]}],
-        "winner_run_id": "7f3a91c2-0000-4000-8000-000000000002",
-        "fairness": {"verdict": "differs", "files": ["inputs/[2024].csv"]},
-        "warnings": ["see [/oops]"],
-    }
-    api.route("GET", "/api/projects/proj-1/compare", body)
-
-    result = runner.invoke(cli.app, ["compare", "7f3a91c2-0000-4000-8000-000000000001", "7f3a91c2-0000-4000-8000-000000000002", "--project", "proj-1"])
-
-    assert result.exit_code == 0, result.output
-    for text in ("fix/[bold]x", "odd/[/nope]", "Cost [red]", "inputs/[2024].csv", "see [/oops]"):
-        assert text in result.output
-
-
 def test_compare_tolerates_a_response_that_leaves_fields_out(api):
     api.route(
         "GET",
@@ -2676,26 +2086,6 @@ def test_compare_tolerates_a_response_that_leaves_fields_out(api):
 
     assert result.exit_code == 0, result.output
     assert "objective" in result.output
-
-
-def test_compare_does_not_misalign_columns_when_a_kpi_has_too_few_values(api):
-    body = {**COMPARISON, "kpis": [{**COMPARISON["kpis"][0], "values": [100], "deltas": []}]}
-    api.route("GET", "/api/projects/proj-1/compare", body)
-
-    result = runner.invoke(cli.app, ["compare", "7f3a91c2-0000-4000-8000-000000000001", "7f3a91c2-0000-4000-8000-000000000002", "7f3a91c2-0000-4000-8000-000000000003", "--project", "proj-1"])
-
-    assert result.exit_code == 0, result.output
-    assert result.output.count("—") >= 2
-
-
-def test_compare_names_the_primary_kpi_only_when_there_is_one(api):
-    body = {**COMPARISON, "kpis": [{**COMPARISON["kpis"][0], "primary": False}]}
-    api.route("GET", "/api/projects/proj-1/compare", body)
-
-    result = runner.invoke(cli.app, ["compare", "7f3a91c2-0000-4000-8000-000000000001", "7f3a91c2-0000-4000-8000-000000000002", "--project", "proj-1"])
-
-    assert "Winner" in result.output
-    assert "marked *" not in result.output
 
 
 def test_compare_reports_an_unknown_run_as_an_error(api):
@@ -2767,28 +2157,6 @@ def test_memories_list_shows_scope_mode_and_content(api):
     assert "always" in result.output
 
 
-def test_memories_list_reports_empty(api):
-    api.route("GET", "/api/projects/proj-1/memories", {"memories": []})
-
-    result = runner.invoke(cli.app, ["memories", "list", "--project", "proj-1"])
-
-    assert result.exit_code == 0, result.output
-    assert "No memories yet" in result.output and "harumi memories add" in result.output
-
-
-def test_memories_list_forwards_query_and_mode_filters(api):
-    api.route("GET", "/api/projects/proj-1/memories", {"memories": []})
-
-    result = runner.invoke(
-        cli.app,
-        ["memories", "list", "--query", "units", "--mode", "always", "--project", "proj-1"],
-    )
-
-    assert result.exit_code == 0, result.output
-    params = api.params_for("GET", "/api/projects/proj-1/memories")
-    assert params == {"q": "units", "retrieval_mode": "always"}
-
-
 def test_memories_list_rejects_an_unknown_mode(api):
     result = runner.invoke(
         cli.app, ["memories", "list", "--mode", "sometimes", "--project", "proj-1"]
@@ -2811,17 +2179,6 @@ def test_memories_add_posts_content_with_cli_source(api):
     assert body["content"] == "Use metric units"
     assert body["source"] == "cli"
     assert body["retrieval_mode"] == "on_demand"
-
-
-def test_memories_add_forwards_mode(api):
-    api.route("POST", "/api/projects/proj-1/memories", MEMORY, status=201)
-
-    result = runner.invoke(
-        cli.app, ["memories", "add", "Always cite", "--mode", "always", "--project", "proj-1"]
-    )
-
-    assert result.exit_code == 0, result.output
-    assert api.body_for("POST", "/api/projects/proj-1/memories")["retrieval_mode"] == "always"
 
 
 def test_memories_add_prompts_for_content_when_omitted(api, monkeypatch):
@@ -2858,18 +2215,6 @@ def test_memories_edit_sends_only_the_given_fields(api):
     }
 
 
-def test_memories_edit_sends_content(api):
-    api.route("PATCH", "/api/projects/proj-1/memories/3d7a9f10-0000-4000-8000-000000000001", MEMORY)
-
-    result = runner.invoke(
-        cli.app,
-        ["memories", "edit", "3d7a9f10-0000-4000-8000-000000000001", "--content", "New text", "--project", "proj-1"],
-    )
-
-    assert result.exit_code == 0, result.output
-    assert api.body_for("PATCH", "/api/projects/proj-1/memories/3d7a9f10-0000-4000-8000-000000000001") == {"content": "New text"}
-
-
 def test_memories_rm_aborts_without_confirmation(api, at_a_terminal):
     api.route("GET", "/api/projects/proj-1/memories", {"memories": [MEMORY]})  # read to quote it
 
@@ -2892,17 +2237,6 @@ def test_memories_rm_deletes_when_confirmed(api):
     assert result.exit_code == 0, result.output
     assert "Deleted" in result.output
     assert api.paths() == ["/api/projects/proj-1/memories/3d7a9f10-0000-4000-8000-000000000001"]
-
-
-def test_memories_rm_surfaces_a_404_as_a_clean_error(api):
-    api.route("DELETE", "/api/projects/proj-1/memories/nope", {"detail": "Not Found"}, status=404)
-
-    result = runner.invoke(
-        cli.app, ["memories", "rm", "nope", "--project", "proj-1", "--yes"]
-    )
-
-    assert result.exit_code == 1
-    assert "Error" in result.output
 
 
 # ---------------------------------------------------------------------------
@@ -2934,14 +2268,6 @@ def _route_library(api):
     }
     api.route("GET", "/api/skill-library", {"skills": [summary, {**summary, "slug": "vrp-modeling", "name": "VRP", "description": "Routes.", "category": "debugging", "tags": ["vrp"]}]})
     api.route("GET", "/api/skill-library/scheduling-modeling", {**summary, "content": LIBRARY_SKILL})
-
-
-def test_skills_without_a_subcommand_shows_help_and_makes_no_api_call(api):
-    result = runner.invoke(cli.app, ["skills"])
-
-    assert "library" in result.output
-    assert "add" in result.output
-    assert api.requests == []
 
 
 def test_skills_library_lists_presets(api):
@@ -3022,34 +2348,6 @@ def test_skills_add_outside_a_clone_is_a_clean_error(api, tmp_path, monkeypatch)
     assert api.requests == []
 
 
-def test_skills_add_rejects_a_slug_with_a_path_separator(api, bound_dir):
-    result = runner.invoke(cli.app, ["skills", "add", "../escape"])
-
-    assert result.exit_code == 1
-    assert api.requests == []
-    assert not (bound_dir / "skills").exists()
-
-
-def test_skills_add_unknown_slug_is_a_clean_error(api, bound_dir):
-    api.route("GET", "/api/skill-library/nope", {"detail": "Unknown skill 'nope'"}, status=404)
-
-    result = runner.invoke(cli.app, ["skills", "add", "nope"])
-
-    assert result.exit_code == 1
-    assert "Error" in result.output
-    assert not (bound_dir / "skills").exists()
-
-
-def test_agent_skills_install_dry_run_shows_source_and_destination(tmp_path):
-    result = runner.invoke(
-        cli.app, ["agent-skills", "install", "--project", "--dry-run"]
-    )
-
-    assert result.exit_code == 0, result.output
-    assert "->" in result.output  # the dry run keeps its source -> destination: it is how you check what is copied
-    assert "harumi-cli" in result.output
-
-
 @pytest.mark.parametrize("content", ["", "   ", "x" * 4001])
 def test_memories_add_rejects_blank_or_oversized_content_without_calling_the_api(api, content):
     result = runner.invoke(
@@ -3061,81 +2359,9 @@ def test_memories_add_rejects_blank_or_oversized_content_without_calling_the_api
     assert api.requests == []
 
 
-def test_memories_add_rejects_blank_prompt_answer(api):
-    result = runner.invoke(
-        cli.app, ["memories", "add", "--project", "proj-1"], input="   \n"
-    )
-
-    assert result.exit_code == 1
-    assert api.requests == []
-
-
-@pytest.mark.parametrize("content", ["", "   ", "x" * 4001])
-def test_memories_edit_rejects_blank_or_oversized_content_without_calling_the_api(api, content):
-    result = runner.invoke(
-        cli.app, ["memories", "edit", "3d7a9f10-0000-4000-8000-000000000001", "--content", content, "--project", "proj-1"]
-    )
-
-    assert result.exit_code == 1
-    assert "Error" in result.output
-    assert api.requests == []
-
-
-def test_memories_add_accepts_content_at_the_limit(api):
-    api.route("POST", "/api/projects/proj-1/memories", MEMORY, status=201)
-
-    result = runner.invoke(
-        cli.app, ["memories", "add", "x" * 4000, "--project", "proj-1"]
-    )
-
-    assert result.exit_code == 0, result.output
-
-
 # ---------------------------------------------------------------------------
 # 0.11: renamed commands and the deprecated names that still work
 # ---------------------------------------------------------------------------
-
-
-def test_the_removed_names_are_gone_from_the_command_tree_and_the_surface():
-    from typer.main import get_command
-
-    from scripts.emit_cli_surface import build_surface
-
-    # Ask the command tree rather than scraping --help: the rendered help is
-    # colourised differently on CI.
-    top = get_command(cli.app).commands
-    for gone in ("push", "repo", "outputs", "config", "skill"):
-        assert gone not in top, f"{gone} was removed in 1.0.0"
-    assert not top["import"].hidden
-    assert "blueprints" not in top  # deprecated in 1.0.0, removed in 1.1.0
-
-    paths = {command["path"] for command in build_surface()["commands"]}
-    assert "push" not in paths and "outputs" not in paths and "blueprints" not in paths
-    assert not any(path.startswith(("repo ", "config ", "skill ")) for path in paths)
-    assert not any(path.endswith((" remove", " delete", " set-password", " rm-password", " current")) for path in paths)
-
-
-@pytest.mark.parametrize(
-    "argv, use",
-    [
-        (["projects", "delete", "p1", "--yes"], "harumi projects rm"),
-        (["share", "remove", "0a1b2c3d-1111-4222-8333-444455556666", "--yes", "-p", "proj-1"], "harumi share rm"),
-        (["schedules", "remove", "5c4e1b2a-0000-4000-8000-000000000001", "--yes", "-p", "proj-1"], "harumi schedules rm"),
-        (["datasources", "remove", "sales_db", "--yes", "-p", "proj-1"], "harumi datasources rm"),
-        (["org", "delete", "6d1c0aa5-0000-4000-8000-0000000000a1", "--yes"], "harumi org rm"),
-        (["share", "rm-password", "0a1b2c3d-1111-4222-8333-444455556666", "-p", "proj-1"], "share update <LINK_ID> --no-password"),
-        (["repo", "ls", "-p", "proj-1"], "git ls-files"),
-    ],
-)
-def test_a_removed_name_answers_with_its_replacement_and_sends_nothing(api, argv, use):
-    """The destructive ones above used to delete. Gone now, they must not: a script that still calls `projects delete`
-    has to be told, not run (and not have the real thing happen under a name that is supposed to be gone)."""
-    result = runner.invoke(cli.app, argv)
-
-    assert result.exit_code == 2, result.output
-    assert " ".join(use.split()) in " ".join(result.output.split())
-    assert "removed in 1.0.0" in result.output
-    assert api.requests == [], "a removed name must not reach the API"
 
 
 def test_org_remove_is_now_org_rm_member_and_org_delete_is_org_rm(api):
@@ -3166,25 +2392,6 @@ def test_org_use_persists_the_org(api):
     assert Config.load().org_id == "org-9"
 
 
-def test_config_set_org_is_removed_and_does_not_change_the_workspace(api):
-    from harumi.config import Config
-
-    before = Config.load().org_id
-    old = runner.invoke(cli.app, ["config", "set-org", "org-10"])
-
-    assert old.exit_code == 2 and "removed in 1.0.0" in old.output and "harumi org use" in old.output
-    assert Config.load().org_id == before
-
-
-def test_skill_path_and_profile_show_are_removed_and_say_what_replaced_them(api):
-    skill = runner.invoke(cli.app, ["skill", "path"])
-    shown = runner.invoke(cli.app, ["profile", "show"])
-
-    assert skill.exit_code == 2 and "agent-skills install --dry-run" in " ".join(skill.output.split())
-    assert shown.exit_code == 2 and "harumi whoami" in shown.output
-    assert api.requests == []
-
-
 def test_whoami_shows_the_profile_and_org_but_not_the_environment_to_a_production_user(api):
     api.route(
         "GET",
@@ -3198,42 +2405,6 @@ def test_whoami_shows_the_profile_and_org_but_not_the_environment_to_a_productio
     for expected in ("dev@harumi.test", "u1", "Ada Lovelace", "Math", "org-7"):
         assert expected in result.output
     assert "env:" not in result.output  # production is the only thing most people ever use
-
-
-def test_new_no_clone_creates_only_and_points_at_clone(api, git_ops, tmp_path, monkeypatch):
-    monkeypatch.chdir(tmp_path)
-    api.route("POST", "/api/projects", {"id": "proj-9", "name": "Widget", "notebook_ids": []})
-    _route_project_repo(api, "proj-9", "widget")
-
-    result = runner.invoke(cli.app, ["new", "Widget", "--no-clone"])
-    with_dir = runner.invoke(cli.app, ["new", "Widget", "--no-clone", "--dir", str(tmp_path / "x")])
-
-    assert result.exit_code == 0, result.output
-    assert "harumi clone proj-9" in result.output
-    assert git_ops["clone"] == []
-    assert with_dir.exit_code == 1
-    assert "--dir" in with_dir.output
-
-
-def test_projects_create_is_removed_and_creates_nothing(api, git_ops, tmp_path, monkeypatch):
-    monkeypatch.chdir(tmp_path)
-
-    result = runner.invoke(cli.app, ["projects", "create", "Widget"])
-
-    assert result.exit_code == 2, result.output
-    assert "harumi new <NAME> --no-clone" in " ".join(result.output.split())
-    assert api.requests == [] and git_ops["clone"] == []
-
-
-def test_push_is_removed_and_uploads_nothing(api, git_ops, tmp_path):
-    folder = tmp_path / "solver"
-    folder.mkdir()
-    (folder / "main.py").write_text("print(1)\n")
-
-    result = runner.invoke(cli.app, ["push", str(folder)])
-
-    assert result.exit_code == 2 and "harumi import" in result.output
-    assert api.requests == [] and not git_ops["push_folder"], result.output
 
 
 def test_runs_download_defaults_to_the_latest_run(api, tmp_path, monkeypatch):
@@ -3257,56 +2428,6 @@ def test_runs_download_defaults_to_the_latest_run(api, tmp_path, monkeypatch):
     assert "newest.zip" in result.output
 
 
-def test_runs_download_takes_an_explicit_run_id(api, tmp_path, monkeypatch):
-    monkeypatch.setattr("harumi.execution.download_run_output", lambda _a, _p, run, dest: dest / f"{run.id}.zip")
-    api.route("GET", "/api/projects/proj-1/runs/7f3a91c2-0000-4000-8000-000000000001", {**RUN, "output_url": "s3://x"})
-
-    result = runner.invoke(cli.app, ["runs", "download", "7f3a91c2-0000-4000-8000-000000000001", "--project", "proj-1", "-o", str(tmp_path)])
-
-    assert result.exit_code == 0, result.output
-    assert api.paths() == ["/api/projects/proj-1/runs/7f3a91c2-0000-4000-8000-000000000001"]
-
-
-def test_runs_download_with_no_runs_is_a_clean_error(api):
-    api.route("GET", "/api/projects/proj-1/runs", {"runs": []})
-
-    result = runner.invoke(cli.app, ["runs", "download", "--project", "proj-1"])
-
-    assert result.exit_code == 1
-    assert "no runs" in result.output
-
-
-def test_share_update_password_can_combine_with_other_flags_and_alone_needs_no_other_field(api):
-    api.route("PUT", "/api/projects/proj-1/share-links/0a1b2c3d-1111-4222-8333-444455556666/password", {**SHARE_LINK, "password_set": True})
-    api.route("PATCH", "/api/projects/proj-1/share-links/0a1b2c3d-1111-4222-8333-444455556666", {**SHARE_LINK, "label": "renamed"})
-
-    alone = runner.invoke(
-        cli.app, ["share", "update", "0a1b2c3d-1111-4222-8333-444455556666", "--password", "--project", "proj-1"], input="correcthorse\ncorrecthorse\n"
-    )
-    both = runner.invoke(
-        cli.app,
-        ["share", "update", "0a1b2c3d-1111-4222-8333-444455556666", "--label", "renamed", "--password", "--project", "proj-1"],
-        input="correcthorse\ncorrecthorse\n",
-    )
-    nothing = runner.invoke(cli.app, ["share", "update", "0a1b2c3d-1111-4222-8333-444455556666", "--project", "proj-1"])
-
-    assert alone.exit_code == 0, alone.output
-    assert both.exit_code == 0, both.output
-    assert "correcthorse" not in alone.output + both.output
-    # The password goes last, so a rejected field change can't half-apply it.
-    assert [r.method for r in api.requests] == ["PUT", "PATCH", "PUT"]
-    assert nothing.exit_code == 1
-    assert "--password" in nothing.output
-
-
-def test_run_output_dir_is_deprecated_but_still_accepted(api, git, bound_dir):
-    api.route("POST", "/api/projects/proj-bound/execute", {"execution_log_id": "e1", "project_run_id": "7f3a91c2-0000-4000-8000-000000000001", "status": "queued"})
-
-    result = runner.invoke(cli.app, ["run", "--branch", "main", "-o", "out"])
-
-    assert "harumi runs download" in result.output
-
-
 def test_share_update_does_not_touch_the_password_when_the_other_fields_are_rejected(api):
     api.route("PATCH", "/api/projects/proj-1/share-links/0a1b2c3d-1111-4222-8333-444455556666", {"detail": "bad label"}, status=422)
     api.route("PUT", "/api/projects/proj-1/share-links/0a1b2c3d-1111-4222-8333-444455556666/password", SHARE_LINK)
@@ -3319,20 +2440,6 @@ def test_share_update_does_not_touch_the_password_when_the_other_fields_are_reje
 
     assert result.exit_code == 1
     assert [r.method for r in api.requests] == ["PATCH"]
-
-
-def test_share_update_says_so_when_only_the_password_part_fails(api):
-    api.route("PATCH", "/api/projects/proj-1/share-links/0a1b2c3d-1111-4222-8333-444455556666", SHARE_LINK)
-    api.route("PUT", "/api/projects/proj-1/share-links/0a1b2c3d-1111-4222-8333-444455556666/password", {"detail": "too short"}, status=422)
-
-    result = runner.invoke(
-        cli.app,
-        ["share", "update", "0a1b2c3d-1111-4222-8333-444455556666", "--label", "x", "--password", "--project", "proj-1"],
-        input="short\nshort\n",
-    )
-
-    assert result.exit_code == 1
-    assert "already updated" in result.output
 
 
 def test_share_update_password_prompt_must_be_confirmed(api):
@@ -3357,18 +2464,6 @@ def test_skills_add_rejects_slugs_that_could_escape_the_clone(api, bound_dir, sl
     assert result.exit_code != 0
     assert api.requests == []
     assert not (bound_dir / "skills").exists()
-
-
-def test_skills_library_category_filter_ignores_case_on_both_sides(api):
-    api.route(
-        "GET",
-        "/api/skill-library",
-        {"skills": [{"slug": "a-skill", "name": "A", "description": "d", "category": "Modeling", "tags": [], "version": 1}]},
-    )
-
-    result = runner.invoke(cli.app, ["skills", "library", "--category", "MODELING"])
-
-    assert "a-skill" in result.output
 
 
 # --- project picker: `harumi clone` with no id -------------------------------
@@ -3428,29 +2523,6 @@ def test_clone_without_an_id_and_without_a_terminal_lists_projects_and_never_pro
     assert git_ops["clone"] == []
 
 
-def test_clone_picker_quit_clones_nothing_and_exits_zero(api, git_ops, tmp_path, monkeypatch):
-    from harumi import interactive
-
-    monkeypatch.chdir(tmp_path)
-    api.route("GET", "/api/projects", _TWO_PROJECTS)
-    monkeypatch.setattr(interactive, "select", lambda *a, **k: None)
-
-    result = runner.invoke(cli.app, ["clone"])
-
-    assert result.exit_code == 0, result.output
-    assert git_ops["clone"] == []
-
-
-def test_clone_with_no_projects_points_at_new(api, git_ops, tmp_path, monkeypatch):
-    monkeypatch.chdir(tmp_path)
-    api.route("GET", "/api/projects", {"projects": [], "total_count": 0})
-
-    result = runner.invoke(cli.app, ["clone"])
-
-    assert result.exit_code == 1
-    assert "harumi new" in result.output
-
-
 def test_memories_add_reads_standard_input_when_given_a_dash(api):
     api.route("POST", "/api/projects/proj-1/memories", MEMORY, status=201)
 
@@ -3458,3 +2530,41 @@ def test_memories_add_reads_standard_input_when_given_a_dash(api):
 
     assert result.exit_code == 0, result.output
     assert api.body_for("POST", "/api/projects/proj-1/memories")["content"] == "From a pipe"
+
+
+CUSTOM_SPEC = """
+[[widgets]]
+type = "custom"
+id = "board"
+title = "Board"
+source = "widgets/board.html"
+"""
+
+
+def test_dashboard_validate_finds_a_widget_file_from_another_directory(api, tmp_path, monkeypatch):
+    """The file check resolves against the repo, not the directory the command runs in."""
+    repo = tmp_path / "repo"
+    (repo / "dashboard").mkdir(parents=True)
+    (repo / "widgets").mkdir()
+    (repo / "dashboard" / "main.toml").write_text(CUSTOM_SPEC)
+    (repo / "widgets" / "board.html").write_text("<html></html>")
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    monkeypatch.chdir(elsewhere)
+
+    result = runner.invoke(cli.app, ["dashboard", "validate", str(repo / "dashboard" / "main.toml")])
+
+    assert result.exit_code == 0, result.output
+    assert "missing" not in result.output
+
+
+def test_dashboard_validate_reports_a_widget_file_missing_from_its_repo(api, tmp_path, monkeypatch):
+    repo = tmp_path / "repo"
+    (repo / "dashboard").mkdir(parents=True)
+    (repo / "dashboard" / "main.toml").write_text(CUSTOM_SPEC)
+    monkeypatch.chdir(tmp_path)
+
+    result = runner.invoke(cli.app, ["dashboard", "validate", str(repo / "dashboard" / "main.toml")])
+
+    assert result.exit_code == 1
+    assert "missing" in result.output

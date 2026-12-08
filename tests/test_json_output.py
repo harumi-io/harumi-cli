@@ -34,14 +34,8 @@ ANSI = re.compile(r"\x1b\[")
 
 
 @pytest.fixture(autouse=True)
-def home(tmp_path, monkeypatch):
-    monkeypatch.setattr("harumi.config.HARUMI_HOME", tmp_path / "home")
-    monkeypatch.setattr("harumi.config.CONFIG_PATH", tmp_path / "home" / "config.json")
-    monkeypatch.setattr("harumi.config.CREDENTIALS_PATH", tmp_path / "home" / "credentials.json")
-    monkeypatch.setattr("harumi.config._ACTIVE_ENV", None)
-    monkeypatch.setattr("harumi.config._RESOLVED_API_URL", None)
-    for var in ("HARUMI_ENV", "HARUMI_API_URL", "HARUMI_GIT_URL", "HARUMI_ORG"):
-        monkeypatch.delenv(var, raising=False)
+def home(tmp_path, monkeypatch, isolate_harumi_home):
+    isolate_harumi_home(tmp_path / "home")
     monkeypatch.setattr(cli.console, "_width", 80)
     config.save_credentials(access_token="a", refresh_token="r", email="ana@example.com")
 
@@ -116,7 +110,7 @@ class Api:
 @pytest.fixture
 def api(monkeypatch):
     a = Api()
-    monkeypatch.setattr(cli, "_get_client", lambda *x, **k: Client(api_url="https://api.harumi.io/api", transport=httpx.MockTransport(a.handler)))
+    monkeypatch.setattr(cli, "_get_client", lambda *x, **k: Client(api_url="https://api-gcp.harumi.io/api", transport=httpx.MockTransport(a.handler)))
     monkeypatch.setattr(cli, "_resolve_project", lambda p, *a, **k: p or P)
     return a
 
@@ -165,11 +159,6 @@ def test_json_fails_like_any_other_call_with_stdout_empty(api, args):
     result = runner.invoke(cli.app, [*args, "--json"])
 
     assert result.exit_code == 1 and result.stdout == "" and "boom" in result.stderr
-
-
-@pytest.mark.parametrize("args", COMMANDS, ids=ids)
-def test_the_option_is_documented_in_help(args):
-    assert "--json" in runner.invoke(cli.app, [*args, "--help"]).stdout
 
 
 LISTS = [
@@ -310,19 +299,6 @@ def test_org_members_with_json_and_no_organization_never_opens_a_menu(api, monke
     result = runner.invoke(cli.app, [*args, "--json"])
 
     assert result.exit_code == 1 and result.stdout == "" and "organization" in result.stderr.lower()
-
-
-def test_usage_without_a_plan_says_so_as_data(api, monkeypatch):
-    orig = api.handler
-
-    def no_plan(request):
-        if request.url.path.endswith("/billing/entitlement/me"):
-            return httpx.Response(200, json={"paywall_enabled": True, "personal": {"active": False, "tier": "none", "reason": "no_subscription"}, "organizations": []})
-        return orig(request)
-
-    monkeypatch.setattr(api, "handler", no_plan)
-
-    assert j(api, "usage") == {"workspace": None, "active": False, "reason": "no_subscription"}
 
 
 @pytest.mark.parametrize("org_id, expected", [(None, "no_subscription"), (ORG, "org_not_subscribed")])

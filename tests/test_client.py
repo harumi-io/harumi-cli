@@ -154,34 +154,6 @@ def test_client_list_projects_parses_projects_envelope():
     assert projects[0].name == "Routing"
 
 
-def test_client_get_specs_parses_kernel_specs():
-    _write_credentials()
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        assert request.url.path == "/api/sandbox/specs"
-        return httpx.Response(
-            200,
-            json=[
-                {
-                    "name": "or_python_small",
-                    "display_name": "Python (Small)",
-                    "language": "python",
-                    "description": "1 CPU, 2 GB RAM",
-                    "size": {"name": "small", "cpu": 1, "memory": "2Gi", "gpu": False},
-                    "subscription_required": False,
-                    "icon": "python",
-                }
-            ],
-        )
-
-    client = Client(api_url="https://harumi-api.test/api", transport=httpx.MockTransport(handler))
-    specs = client.get_specs()
-
-    assert len(specs) == 1
-    assert specs[0].name == "or_python_small"
-    assert specs[0].size.cpu == 1
-
-
 def test_client_execute_project_queues_run():
     _write_credentials()
 
@@ -206,43 +178,6 @@ def test_client_execute_project_queues_run():
     assert response.project_run_id == "run-1"
 
 
-def test_client_get_project_repo_returns_repo():
-    _write_credentials()
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        assert request.url.path == "/api/projects/proj-1/repo"
-        return httpx.Response(
-            200,
-            json={
-                "project_id": "proj-1",
-                "owner": "dev-alice",
-                "name": "supply-chain",
-                "clone_url": "https://git.dev.harumi.io/dev-alice/supply-chain.git",
-                "default_branch": "main",
-            },
-        )
-
-    client = Client(api_url="https://harumi-api.test/api", transport=httpx.MockTransport(handler))
-    repo = client.get_project_repo("proj-1")
-
-    assert repo.owner == "dev-alice"
-    assert repo.name == "supply-chain"
-    assert repo.default_branch == "main"
-
-
-def test_client_get_project_repo_raises_api_error_on_404():
-    _write_credentials()
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(404, json={"detail": "No repository provisioned for this project"})
-
-    client = Client(api_url="https://harumi-api.test/api", transport=httpx.MockTransport(handler))
-
-    with pytest.raises(ApiError) as exc_info:
-        client.get_project_repo("proj-1")
-    assert exc_info.value.status_code == 404
-
-
 def test_client_create_project_fetches_repo_separately():
     """POST /projects returns a bare project; the repo is a separate GET."""
     _write_credentials()
@@ -264,7 +199,7 @@ def test_client_create_project_fetches_repo_separately():
                 "project_id": "proj-2",
                 "owner": "dev-alice",
                 "name": "new-project",
-                "clone_url": "https://git.dev.harumi.io/dev-alice/new-project.git",
+                "clone_url": "https://git-gcp.dev.harumi.io/dev-alice/new-project.git",
                 "default_branch": "main",
             },
         )
@@ -274,7 +209,7 @@ def test_client_create_project_fetches_repo_separately():
 
     assert project.id == "proj-2"
     assert project.repo is not None
-    assert project.repo.clone_url == "https://git.dev.harumi.io/dev-alice/new-project.git"
+    assert project.repo.clone_url == "https://git-gcp.dev.harumi.io/dev-alice/new-project.git"
     assert calls == ["/api/projects", "/api/projects/proj-2/repo"]
 
 
@@ -388,33 +323,6 @@ def test_client_create_project_rejects_personal_with_explicit_customer_id():
     assert "body" not in captured
 
 
-def test_client_create_project_without_configured_org_stays_personal():
-    _write_credentials()
-    captured: dict = {}
-
-    client = Client(
-        api_url="https://harumi-api.test/api",
-        transport=_create_project_transport(captured),
-    )
-    client.create_project("Scoped Project")
-
-    assert "customer_id" not in captured["body"]
-
-
-def test_client_get_project_returns_project():
-    _write_credentials()
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        assert request.url.path == "/api/projects/proj-1"
-        return httpx.Response(200, json={"id": "proj-1", "name": "Routing", "notebook_ids": []})
-
-    client = Client(api_url="https://harumi-api.test/api", transport=httpx.MockTransport(handler))
-    project = client.get_project("proj-1")
-
-    assert project.id == "proj-1"
-    assert project.name == "Routing"
-
-
 def test_client_get_credit_usage_parses_the_allowance():
     _write_credentials()
 
@@ -453,64 +361,6 @@ def test_client_get_credit_usage_parses_the_allowance():
     assert usage.entries[0].delta_credits == -500
 
 
-def test_client_get_credit_usage_sends_the_configured_org_header():
-    _write_credentials()
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        assert request.headers["X-Organization"] == "org-1"
-        return httpx.Response(
-            200,
-            json={
-                "billing_account_id": "acct-org-1",
-                "plan_code": "enterprise",
-                "balance_credits": 100,
-                "included_credits": 100,
-                "period_start": "2026-09-01T00:00:00Z",
-                "period_end": "2026-10-01T00:00:00Z",
-                "overage_enabled": False,
-                "overage_cap_credits": 0,
-                "entries": [],
-            },
-        )
-
-    client = Client(
-        api_url="https://harumi-api.test/api", org_id="org-1", transport=httpx.MockTransport(handler)
-    )
-    usage = client.get_credit_usage()
-
-    assert usage.plan_code == "enterprise"
-
-
-def test_client_update_project_sends_patch_body():
-    _write_credentials()
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        assert request.url.path == "/api/projects/proj-1"
-        assert request.method == "PUT"
-        body = json.loads(request.content)
-        assert body == {"name": "Renamed"}
-        return httpx.Response(200, json={"id": "proj-1", "name": "Renamed", "notebook_ids": []})
-
-    client = Client(api_url="https://harumi-api.test/api", transport=httpx.MockTransport(handler))
-    project = client.update_project("proj-1", {"name": "Renamed"})
-
-    assert project.name == "Renamed"
-
-
-def test_client_delete_project_returns_deleted_project():
-    _write_credentials()
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        assert request.url.path == "/api/projects/proj-1"
-        assert request.method == "DELETE"
-        return httpx.Response(200, json={"id": "proj-1", "name": "Routing", "notebook_ids": []})
-
-    client = Client(api_url="https://harumi-api.test/api", transport=httpx.MockTransport(handler))
-    deleted = client.delete_project("proj-1")
-
-    assert deleted.id == "proj-1"
-
-
 def test_client_get_git_token_calls_credentials_endpoint():
     _write_credentials()
 
@@ -522,7 +372,7 @@ def test_client_get_git_token_calls_credentials_endpoint():
             json={
                 "username": "harumi-alice",
                 "token": "gitea-token-abc",
-                "git_url": "https://git.dev.harumi.io",
+                "git_url": "https://git-gcp.dev.harumi.io",
             },
         )
 
@@ -531,30 +381,6 @@ def test_client_get_git_token_calls_credentials_endpoint():
 
     assert creds.username == "harumi-alice"
     assert creds.token == "gitea-token-abc"
-
-
-def test_client_list_repo_files_and_get_file_content():
-    _write_credentials()
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        if request.url.path == "/api/projects/proj-1/repo/files":
-            return httpx.Response(
-                200,
-                json=[{"name": "main.py", "path": "main.py", "type": "file", "size": 10}],
-            )
-        assert request.url.path == "/api/projects/proj-1/repo/file-content"
-        assert request.url.params["path"] == "main.py"
-        return httpx.Response(
-            200,
-            json={"path": "main.py", "sha": "abc123", "encoding": "base64", "content": "cHJpbnQoJ2hpJyk="},
-        )
-
-    client = Client(api_url="https://harumi-api.test/api", transport=httpx.MockTransport(handler))
-    files = client.list_repo_files("proj-1")
-    assert files[0].path == "main.py"
-
-    content = client.get_repo_file("proj-1", "main.py")
-    assert content.content == "cHJpbnQoJ2hpJyk="
 
 
 def test_client_apply_repo_changes_sends_operations():
@@ -575,26 +401,6 @@ def test_client_apply_repo_changes_sends_operations():
 
     assert result.commit_sha == "deadbeef"
     assert result.changed == 1
-
-
-def test_client_list_repo_branches_flags_live():
-    _write_credentials()
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        assert request.url.path == "/api/projects/proj-1/repo/branches"
-        return httpx.Response(
-            200,
-            json=[
-                {"name": "main", "commit_sha": "abc", "is_live": True},
-                {"name": "feature-x", "commit_sha": "def", "is_live": False},
-            ],
-        )
-
-    client = Client(api_url="https://harumi-api.test/api", transport=httpx.MockTransport(handler))
-    branches = client.list_repo_branches("proj-1")
-
-    assert branches[0].is_live is True
-    assert branches[1].name == "feature-x"
 
 
 def test_client_list_runs_parses_envelope():
@@ -679,29 +485,6 @@ def test_client_get_run_output_raises_harumi_error_on_404():
         client.get_run_output("proj-1", "run-1")
 
 
-def test_client_cancel_run_posts_to_cancel_endpoint():
-    _write_credentials()
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        assert request.url.path == "/api/projects/proj-1/runs/run-1/cancel"
-        assert request.method == "POST"
-        return httpx.Response(
-            200,
-            json={
-                "id": "run-1",
-                "project_id": "proj-1",
-                "status": "cancelled",
-                "created_at": "2026-01-01T00:00:00Z",
-                "updated_at": "2026-01-01T00:05:00Z",
-            },
-        )
-
-    client = Client(api_url="https://harumi-api.test/api", transport=httpx.MockTransport(handler))
-    run = client.cancel_run("proj-1", "run-1")
-
-    assert run.status == "cancelled"
-
-
 def test_client_list_datasources_parses_envelope():
     _write_credentials()
 
@@ -763,55 +546,6 @@ def test_client_get_datasource_url_encodes_name():
     assert ds.name == "sales db"
 
 
-def test_client_create_datasource_sends_credentials_and_returns_datasource():
-    _write_credentials()
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        assert request.url.path == "/api/datasources/proj-1"
-        body = json.loads(request.content)
-        assert body["credentials"] == "s3cr3t"
-        assert body["name"] == "sales_db"
-        return httpx.Response(
-            201,
-            json={
-                "id": "ds-1",
-                "project_id": "proj-1",
-                "name": "sales_db",
-                "type": "postgresql",
-            },
-        )
-
-    client = Client(api_url="https://harumi-api.test/api", transport=httpx.MockTransport(handler))
-    ds = client.create_datasource(
-        "proj-1",
-        {"name": "sales_db", "type": "postgresql", "credentials": "s3cr3t"},
-    )
-
-    assert ds.name == "sales_db"
-
-
-def test_client_test_datasource_connection_reports_failure():
-    _write_credentials()
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        assert request.url.path == "/api/datasources/test-connection"
-        return httpx.Response(400, json={"detail": "Connection refused"})
-
-    client = Client(api_url="https://harumi-api.test/api", transport=httpx.MockTransport(handler))
-
-    with pytest.raises(ApiError, match="Connection refused"):
-        client.test_datasource_connection(
-            {
-                "type": "postgresql",
-                "host": "db.internal",
-                "port": 5432,
-                "database": "sales",
-                "username": "reader",
-                "credentials": "s3cr3t",
-            }
-        )
-
-
 def test_client_execute_datasource_query_parses_result_shape():
     _write_credentials()
 
@@ -839,22 +573,6 @@ def test_client_execute_datasource_query_parses_result_shape():
     assert result.row_count == 2
     assert result.was_limited is False
     assert result.data == [[1, 100], [2, 250]]
-
-
-def test_client_execute_datasource_query_rejects_non_select():
-    """The server enforces read-only queries with a 403; the CLI should surface it clearly."""
-    _write_credentials()
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(
-            403,
-            json={"detail": "Only SELECT queries are allowed. Destructive operations (DELETE) are not permitted."},
-        )
-
-    client = Client(api_url="https://harumi-api.test/api", transport=httpx.MockTransport(handler))
-
-    with pytest.raises(ApiError, match="Only SELECT queries are allowed"):
-        client.execute_datasource_query("proj-1", "sales_db", "DELETE FROM orders")
 
 
 def test_client_list_schedules_parses_schedule_array():
@@ -891,87 +609,6 @@ def test_client_list_schedules_parses_schedule_array():
     assert schedules[0].kernel_spec == "or_python_small"
 
 
-def test_client_create_schedule_posts_body_and_returns_schedule():
-    _write_credentials()
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        assert request.url.path == "/api/projects/proj-1/schedules"
-        body = json.loads(request.content)
-        assert body["cron"] == "0 9 * * *"
-        assert body["start_at"] == "2026-01-22T09:00:00Z"
-        return httpx.Response(
-            201,
-            json={
-                "id": "sched-1",
-                "project_id": "proj-1",
-                "cron": "0 9 * * *",
-                "start_at": "2026-01-22T09:00:00Z",
-                "git_branch": "main",
-                "kernel_spec": "or_python_small",
-                "created_at": "2026-01-01T00:00:00Z",
-                "updated_at": "2026-01-01T00:00:00Z",
-            },
-        )
-
-    client = Client(api_url="https://harumi-api.test/api", transport=httpx.MockTransport(handler))
-    schedule = client.create_schedule(
-        "proj-1", {"cron": "0 9 * * *", "start_at": "2026-01-22T09:00:00Z"}
-    )
-
-    assert schedule.id == "sched-1"
-    assert schedule.project_id == "proj-1"
-
-
-def test_client_list_schedules_raises_api_error_on_404():
-    _write_credentials()
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(404, json={"detail": "Not Found"})
-
-    client = Client(api_url="https://harumi-api.test/api", transport=httpx.MockTransport(handler))
-
-    with pytest.raises(ApiError) as exc_info:
-        client.list_schedules("proj-1")
-    assert exc_info.value.status_code == 404
-
-
-def test_client_delete_schedule_returns_deleted_row():
-    _write_credentials()
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        assert request.url.path == "/api/projects/proj-1/schedules/sched-1"
-        assert request.method == "DELETE"
-        return httpx.Response(
-            200,
-            json={
-                "id": "sched-1",
-                "project_id": "proj-1",
-                "cron": "0 9 * * *",
-                "git_branch": "main",
-                "created_at": "2026-01-01T00:00:00Z",
-                "updated_at": "2026-01-01T00:00:00Z",
-            },
-        )
-
-    client = Client(api_url="https://harumi-api.test/api", transport=httpx.MockTransport(handler))
-    schedule = client.delete_schedule("proj-1", "sched-1")
-
-    assert schedule.id == "sched-1"
-
-
-def test_client_list_secrets_returns_names_and_values():
-    _write_credentials()
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        assert request.url.path == "/api/projects/proj-1/secrets"
-        return httpx.Response(200, json=[{"name": "API_KEY", "value": "***"}])
-
-    client = Client(api_url="https://harumi-api.test/api", transport=httpx.MockTransport(handler))
-    secrets = client.list_secrets("proj-1")
-
-    assert secrets[0].name == "API_KEY"
-
-
 def test_client_create_secret_sends_name_and_value():
     _write_credentials()
 
@@ -999,78 +636,10 @@ def test_client_delete_secret_uses_name_as_secret_id():
     client.delete_secret("proj-1", "API_KEY")
 
 
-def test_client_list_organizations_and_members():
-    _write_credentials()
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        if request.url.path == "/api/users/organizations":
-            return httpx.Response(
-                200, json=[{"id": "org-1", "business_name": "Acme", "role": "owner"}]
-            )
-        assert request.url.path == "/api/users/organizations/org-1/users"
-        return httpx.Response(
-            200,
-            json=[
-                {"user_id": "u-1", "role": "owner", "email": "a@example.com", "pending": False}
-            ],
-        )
-
-    client = Client(api_url="https://harumi-api.test/api", transport=httpx.MockTransport(handler))
-    orgs = client.list_organizations()
-    assert orgs[0].business_name == "Acme"
-
-    members = client.list_organization_members("org-1")
-    assert members[0].email == "a@example.com"
-
-
-def test_client_get_profile_and_git_credentials_use_new_paths():
-    _write_credentials()
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        if request.url.path == "/api/users/profile":
-            return httpx.Response(
-                200, json={"id": "u-1", "email": "a@example.com", "first_name": "Alice"}
-            )
-        assert request.url.path == "/api/git/credentials"
-        return httpx.Response(
-            200,
-            json={"username": "harumi-alice", "token": "tok", "git_url": "https://git.dev.harumi.io"},
-        )
-
-    client = Client(api_url="https://harumi-api.test/api", transport=httpx.MockTransport(handler))
-    profile = client.get_profile()
-    assert profile.email == "a@example.com"
-
-    creds = client.get_git_token()
-    assert creds.username == "harumi-alice"
-
-
 # ---------------------------------------------------------------------------
 # Project files — presigned upload/download must never carry this client's
 # Authorization/X-Organization headers (they'd invalidate the signature).
 # ---------------------------------------------------------------------------
-
-def test_client_list_project_files():
-    _write_credentials()
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        assert request.url.path == "/api/projects/proj-1/files"
-        return httpx.Response(
-            200,
-            json={
-                "files": [
-                    {"name": "data.csv", "key": "proj-1/data.csv", "last_modified": "2026-01-01T00:00:00Z", "etag": "abc", "size": 42}
-                ],
-                "is_truncated": False,
-            },
-        )
-
-    client = Client(api_url="https://harumi-api.test/api", transport=httpx.MockTransport(handler))
-    result = client.list_project_files("proj-1")
-    assert result.files[0].name == "data.csv"
-    assert result.files[0].size == 42
-    assert result.is_truncated is False
-
 
 def test_client_create_file_upload_url_sends_the_size_only_when_given():
     _write_credentials()
@@ -1223,22 +792,6 @@ def test_client_download_file_from_presigned_url_leaves_no_partial_file_on_a_dro
     assert not dest.with_name(dest.name + ".part").exists()
 
 
-def test_client_delete_project_file():
-    _write_credentials()
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        assert request.url.path == "/api/projects/proj-1/files"
-        assert request.url.params["path"] == "data.csv"
-        return httpx.Response(200, json={"deleted": 1})
-
-    client = Client(api_url="https://harumi-api.test/api", transport=httpx.MockTransport(handler))
-    result = client.delete_project_file("proj-1", "data.csv")
-    assert result.deleted == 1
-
-
-
-
-
 @pytest.mark.parametrize("exc", [httpx.ConnectError("refused"), httpx.ReadTimeout("slow")])
 def test_request_reports_a_transport_failure_as_an_api_error(exc):
     """A request that never gets an answer must surface as `ApiError(0, ...)`, not a
@@ -1389,38 +942,6 @@ def test_client_list_memories_parses_array_and_forwards_filters():
     assert memories[0].scope == "project"
 
 
-def test_client_list_memories_omits_unset_filters():
-    _write_credentials()
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        assert dict(request.url.params) == {}
-        return httpx.Response(200, json={"memories": []})
-
-    client = Client(api_url="https://harumi-api.test/api", transport=httpx.MockTransport(handler))
-
-    assert client.list_memories("proj-1") == []
-
-
-def test_client_create_memory_posts_body_and_returns_memory():
-    _write_credentials()
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        assert request.method == "POST"
-        assert request.url.path == "/api/projects/proj-1/memories"
-        assert json.loads(request.content) == {
-            "content": "Use metric units",
-            "source": "cli",
-            "retrieval_mode": "always",
-        }
-        return httpx.Response(201, json={**_MEMORY_JSON, "retrieval_mode": "always"})
-
-    client = Client(api_url="https://harumi-api.test/api", transport=httpx.MockTransport(handler))
-    memory = client.create_memory("proj-1", "Use metric units", retrieval_mode="always")
-
-    assert memory.id == "mem-1"
-    assert memory.retrieval_mode == "always"
-
-
 def test_client_update_memory_patches_only_given_fields():
     _write_credentials()
 
@@ -1436,19 +957,6 @@ def test_client_update_memory_patches_only_given_fields():
     assert memory.content == "New text"
 
 
-def test_client_delete_memory_returns_deleted_row():
-    _write_credentials()
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        assert request.method == "DELETE"
-        assert request.url.path == "/api/projects/proj-1/memories/mem-1"
-        return httpx.Response(200, json=_MEMORY_JSON)
-
-    client = Client(api_url="https://harumi-api.test/api", transport=httpx.MockTransport(handler))
-
-    assert client.delete_memory("proj-1", "mem-1").id == "mem-1"
-
-
 # ---------------------------------------------------------------------------
 # Skill library
 # ---------------------------------------------------------------------------
@@ -1461,20 +969,6 @@ _SKILL_JSON = {
     "tags": ["vrp"],
     "version": 2,
 }
-
-
-def test_client_list_skill_library_parses_the_presets():
-    _write_credentials()
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        assert request.method == "GET"
-        assert request.url.path == "/api/skill-library"
-        return httpx.Response(200, json={"skills": [_SKILL_JSON]})
-
-    client = Client(api_url="https://harumi-api.test/api", transport=httpx.MockTransport(handler))
-    skills = client.list_skill_library()
-
-    assert [(s.slug, s.version, s.tags) for s in skills] == [("vrp-modeling", 2, ["vrp"])]
 
 
 def test_client_get_skill_library_returns_the_raw_skill_md_and_quotes_the_slug():

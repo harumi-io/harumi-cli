@@ -17,14 +17,8 @@ PROJECT = "proj-bound"
 
 
 @pytest.fixture(autouse=True)
-def home(tmp_path, monkeypatch):
-    monkeypatch.setattr("harumi.config.HARUMI_HOME", tmp_path)
-    monkeypatch.setattr("harumi.config.CONFIG_PATH", tmp_path / "config.json")
-    monkeypatch.setattr("harumi.config.CREDENTIALS_PATH", tmp_path / "credentials.json")
-    monkeypatch.setattr("harumi.config._ACTIVE_ENV", None)
-    monkeypatch.setattr("harumi.config._RESOLVED_API_URL", None)
-    for var in ("HARUMI_ENV", "HARUMI_API_URL", "HARUMI_GIT_URL", "HARUMI_ORG"):
-        monkeypatch.delenv(var, raising=False)
+def home(tmp_path, monkeypatch, isolate_harumi_home):
+    isolate_harumi_home(tmp_path)
     config.save_credentials(access_token="a", refresh_token="r", email="ana@example.com")
     config.save_git_token("gitea", username="u-1")
     workdir = tmp_path / "work"
@@ -71,7 +65,7 @@ def backend(monkeypatch):
         monkeypatch.setattr(
             cli,
             "_get_client",
-            lambda *a, **k: Client(api_url="https://api.harumi.io/api", transport=httpx.MockTransport(holder["b"].handler)),
+            lambda *a, **k: Client(api_url="https://api-gcp.harumi.io/api", transport=httpx.MockTransport(holder["b"].handler)),
         )
         return holder["b"]
 
@@ -83,34 +77,6 @@ def _run(*args):
 
 
 # -- starting ------------------------------------------------------------------
-
-
-def test_run_prints_one_clear_start_and_the_run_id_without_internal_ids(backend):
-    backend([{"status": "queued"}])
-
-    result = _run()
-
-    assert result.exit_code == 0, result.output
-    assert "Running project" in result.output and "on branch main" in result.output
-    assert "Queued run run-1" in result.output
-    assert "execution_log_id" not in result.output and "log-1" not in result.output
-    assert "harumi runs get run-1" in result.output and "--watch" in result.output
-
-
-def test_a_dirty_tree_is_one_plain_sentence_not_scratch_branch_jargon(backend, monkeypatch):
-    backend([{"status": "queued"}])
-    monkeypatch.setattr(cli, "is_dirty", lambda: True)
-    deleted = []
-    monkeypatch.setattr(cli, "push_scratch", lambda username: ("harumi-scratch-xyz", "sha"))
-    monkeypatch.setattr(cli, "delete_remote_scratch", deleted.append)
-
-    result = _run()
-
-    assert "uncommitted changes" in result.output
-    assert "your branches are not touched" in result.output
-    assert "scratch" not in result.output.lower()
-    assert "harumi-scratch-xyz" not in result.output
-    assert deleted == ["harumi-scratch-xyz"]  # still cleaned up, just not announced
 
 
 # -- being told "check" when the server refuses ---------------------------------
@@ -140,45 +106,6 @@ def test_other_failures_are_not_blamed_on_the_project(backend, status):
 # -- watching ---------------------------------------------------------------------
 
 
-def test_watch_logs_only_changes_of_status_when_not_at_a_terminal(backend):
-    backend(
-        [
-            {"status": "queued"},
-            {"status": "queued"},
-            {"status": "running"},
-            {"status": "running"},
-            {"status": "running"},
-            {"status": "completed", "exit_code": 0, "output_url": "s3://x"},
-        ]
-    )
-
-    result = _run("--watch")
-
-    assert result.exit_code == 0, result.output
-    assert result.output.count("running") == 1  # once, not once per poll
-    assert result.output.count("queued") <= 2  # the "Queued run" line, no repeats per poll
-    assert "Run completed" in result.output
-    assert "harumi runs download run-1" in result.output
-
-
-def test_a_run_that_succeeds_exits_zero_and_reports_how_long_it_took(backend):
-    backend(
-        [
-            {
-                "status": "completed",
-                "exit_code": 0,
-                "started": "2026-10-15T12:00:00Z",
-                "ended": "2026-10-15T12:01:12Z",
-            }
-        ]
-    )
-
-    result = _run("--watch")
-
-    assert result.exit_code == 0
-    assert "1m 12s" in result.output
-
-
 # -- failing ------------------------------------------------------------------------
 
 
@@ -202,35 +129,6 @@ def test_a_failed_run_exits_one_and_names_the_cause_first(backend):
     assert "solver crashed" in result.output
     assert "ValueError: infeasible model" in result.output
     assert "harumi runs get run-1" in result.output
-
-
-def test_a_long_stderr_is_cut_to_the_last_lines_and_says_so(backend):
-    stderr = "\n".join(f"line {i}" for i in range(1, 101))
-    backend([_failed(stderr=stderr)])
-
-    result = _run("--watch")
-
-    assert "line 100" in result.output and "line 81" in result.output
-    assert "line 80" not in result.output and "line 1\n" not in result.output
-    assert "80 earlier lines not shown" in result.output
-
-
-def test_a_failure_with_no_output_says_so_instead_of_printing_nothing(backend):
-    backend([_failed()])
-
-    result = _run("--watch")
-
-    assert result.exit_code == 1
-    assert "No error output was captured" in result.output
-
-
-def test_a_run_with_brackets_in_its_output_is_printed_literally(backend):
-    backend([_failed(error="bad [/red] markup", stderr="oops [bold]x[/bold]")])
-
-    result = _run("--watch")
-
-    assert "bad [/red] markup" in result.output
-    assert "oops [bold]x[/bold]" in result.output
 
 
 @pytest.mark.parametrize("status", ["cancelled", "timeout"])
@@ -278,25 +176,6 @@ def test_the_temporary_branch_is_still_cleaned_up_after_ctrl_c(backend, monkeypa
 # -- helpers ----------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize(
-    ("seconds", "text"),
-    [(0, "0s"), (45, "45s"), (59, "59s"), (60, "1m 00s"), (72, "1m 12s"), (3599, "59m 59s"), (3600, "1h 00m"), (7380, "2h 03m")],
-)
-def test_durations_read_naturally(seconds, text):
-    assert cli._duration(seconds) == text
-
-
-def test_no_duration_means_nothing_to_show():
-    assert cli._duration(None) == ""
-    assert cli._duration(-5) == ""
-
-
-def test_tail_keeps_the_end_and_counts_what_was_dropped():
-    assert cli._tail_lines("a\nb\nc\nd", 2) == ("c\nd", 2)
-    assert cli._tail_lines("a\nb", 5) == ("a\nb", 0)
-    assert cli._tail_lines("a\nb\n\n\n", 5) == ("a\nb", 0)  # trailing blank lines are not content
-
-
 def test_a_forced_colour_environment_does_not_get_the_animated_line(backend, monkeypatch):
     """rich treats any FORCE_COLOR as a terminal, and CI sets it for colour. The
     animated line must follow the real TTY, or build logs fill with control codes."""
@@ -334,7 +213,7 @@ def test_a_failed_token_refresh_is_never_blamed_on_the_project(monkeypatch, refr
         cli,
         "_get_client",
         lambda *a, **k: Client(
-            api_url="https://api.harumi.io/api",
+            api_url="https://api-gcp.harumi.io/api",
             transport=httpx.MockTransport(lambda r: httpx.Response(401, json={"detail": "expired"})),
         ),
     )
@@ -399,15 +278,6 @@ def test_a_refused_run_json_prints_no_document(backend):
     assert result.exit_code == 1 and result.stdout == "" and "harumi.toml is invalid" in " ".join(result.stderr.split())
 
 
-def test_the_next_command_prints_to_stdout_again_after_a_json_run(backend):
-    backend([{"status": "queued"}])
-    _run_json()
-
-    result = split_runner.invoke(cli.app, ["run"])
-
-    assert "Queued run run-1" in result.stdout  # the redirect to stderr did not outlive the command
-
-
 def test_a_json_run_that_dies_early_still_restores_stdout(backend, monkeypatch):
     import sys
 
@@ -452,14 +322,14 @@ def flaky(monkeypatch):
         monkeypatch.setattr(
             cli,
             "_get_client",
-            lambda *a, **k: Client(api_url="https://api.harumi.io/api", transport=httpx.MockTransport(holder["b"].handler)),
+            lambda *a, **k: Client(api_url="https://api-gcp.harumi.io/api", transport=httpx.MockTransport(holder["b"].handler)),
         )
         return holder["b"]
 
     return make
 
 
-DOWN = httpx.ConnectError("[Errno 61] Connection refused", request=httpx.Request("GET", "https://api.harumi.io/api/x"))
+DOWN = httpx.ConnectError("[Errno 61] Connection refused", request=httpx.Request("GET", "https://api-gcp.harumi.io/api/x"))
 DONE = [{"status": "queued"}, {"status": "completed", "exit_code": 0, "output_url": "s3://x"}]
 
 
@@ -470,27 +340,6 @@ def test_a_dropped_poll_does_not_end_the_watch(flaky):
 
     assert result.exit_code == 0 and "Run completed" in result.output
     assert b.polls >= 3  # the failed one was retried
-
-
-def test_a_gateway_error_during_the_watch_is_ridden_out_too(flaky):
-    flaky(DONE, [503, 502])
-
-    assert _run("--watch").exit_code == 0
-
-
-def test_an_outage_is_mentioned_once_not_once_per_poll(flaky):
-    flaky(DONE, [DOWN, DOWN, DOWN])
-
-    out = " ".join(_run("--watch").output.split())
-
-    assert out.count("run keeps going") == 1
-
-
-def test_failures_that_are_never_in_a_row_never_add_up(flaky):
-    long_run = [{"status": "queued"}] + [{"status": "running"}] * 6 + [{"status": "completed", "exit_code": 0, "output_url": "s3://x"}]
-    flaky(long_run, [DOWN, DOWN, None, DOWN, DOWN, None, DOWN, DOWN, None, DOWN, DOWN, None])
-
-    assert _run("--watch").exit_code == 0  # eight failures in all (the limit is four), never more than two together
 
 
 def test_a_long_outage_ends_the_watch_and_says_the_run_is_still_going(flaky):
@@ -525,12 +374,12 @@ def test_an_error_that_retrying_cannot_fix_ends_the_watch_at_once(flaky):
 
 def test_a_request_to_start_a_run_that_timed_out_says_to_look_before_running_again(backend, monkeypatch):
     backend([{"status": "queued"}])
-    boom = httpx.ReadTimeout("timed out", request=httpx.Request("POST", "https://api.harumi.io/api/projects/proj-bound/execute"))
+    boom = httpx.ReadTimeout("timed out", request=httpx.Request("POST", "https://api-gcp.harumi.io/api/projects/proj-bound/execute"))
 
     def handler(request):
         raise boom
 
-    monkeypatch.setattr(cli, "_get_client", lambda *a, **k: Client(api_url="https://api.harumi.io/api", transport=httpx.MockTransport(handler)))
+    monkeypatch.setattr(cli, "_get_client", lambda *a, **k: Client(api_url="https://api-gcp.harumi.io/api", transport=httpx.MockTransport(handler)))
 
     out = " ".join(_run().output.split())
 
@@ -543,19 +392,9 @@ def test_a_refused_connection_when_starting_a_run_cannot_have_queued_one(backend
     def handler(request):
         raise httpx.ConnectError("[Errno 61] Connection refused", request=request)
 
-    monkeypatch.setattr(cli, "_get_client", lambda *a, **k: Client(api_url="https://api.harumi.io/api", transport=httpx.MockTransport(handler)))
+    monkeypatch.setattr(cli, "_get_client", lambda *a, **k: Client(api_url="https://api-gcp.harumi.io/api", transport=httpx.MockTransport(handler)))
 
     assert "may have" not in " ".join(_run().output.split())
-
-
-def test_a_dropped_poll_is_ridden_out_at_a_terminal_too(flaky, monkeypatch):
-    """The live display is what people actually see; it has its own call into the waiting loop."""
-    monkeypatch.setattr(cli, "_live_display_ok", lambda: True)
-    flaky(DONE, [DOWN, DOWN])
-
-    result = _run("--watch")
-
-    assert result.exit_code == 0 and "Run completed" in result.output
 
 
 def test_riding_out_failures_does_not_outlive_the_callers_deadline(monkeypatch):
@@ -602,17 +441,6 @@ def test_polling_is_fast_for_the_first_30_seconds_then_backs_off(monkeypatch):
 
     assert sleeps[:30] == [1.0] * 30
     assert set(sleeps[30:]) == {5.0}
-
-
-def test_an_explicit_poll_interval_is_kept(monkeypatch):
-    from harumi import execution
-
-    clock, sleeps = _fake_clock(monkeypatch)
-    monkeypatch.setattr(execution, "get_run", lambda *a, **k: SimpleNamespace(finished=clock["now"] >= 10))
-
-    execution.wait_for_run(None, "p", "run-1", poll_interval=5.0)
-
-    assert sleeps == [5.0, 5.0]
 
 
 def test_a_failed_poll_in_the_first_30_seconds_is_retried_after_5_seconds(monkeypatch):

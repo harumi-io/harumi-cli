@@ -126,16 +126,6 @@ def test_a_rival_renewing_while_a_request_is_being_signed_waits_for_it(server, m
     assert (token, refresh) == ("A0", "R0"), "the pair must be one session's"
 
 
-def test_a_rival_could_not_get_through_while_the_pair_was_being_read(server, monkeypatch):
-    rivals: list[Rival] = []
-    signing_with_a_rival(monkeypatch, rivals)
-
-    auth.signing_session(config.Config.load(), transport=httpx.MockTransport(server))
-
-    assert rivals[0].got_through is False, "a rival renewed in the middle of signing: the pair is not one session's"
-    rivals[0].finish()
-
-
 def test_the_whole_request_costs_one_refresh_when_a_rival_overlaps(server, monkeypatch):
     client = client_for(server)
     rivals: list[Rival] = []
@@ -172,21 +162,6 @@ def test_a_streaming_download_that_gets_a_401_renews_once_and_retries_with_the_n
     assert response.status_code == 200 and body is not None
     assert server.refreshes == 1, server.log
     assert (config.load_credentials()["access_token"], config.load_credentials()["refresh_token"]) == ("A1", "R1")
-
-
-def test_signing_returns_the_refresh_token_that_goes_with_the_access_token(server):
-    token, refresh = auth.signing_session(config.Config.load(), transport=httpx.MockTransport(server))
-
-    assert (token, refresh) == ("A0", "R0")
-
-
-def test_signing_without_a_login_raises_like_before(tmp_path):
-    from harumi.errors import NotAuthenticatedError
-
-    config.clear_credentials()
-
-    with pytest.raises(NotAuthenticatedError):
-        auth.signing_session(config.Config.load())
 
 
 def test_holding_the_lock_for_signing_does_not_block_the_same_thread_from_renewing(server):

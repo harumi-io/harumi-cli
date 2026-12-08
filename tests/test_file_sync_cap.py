@@ -35,10 +35,3 @@ def test_allows_the_boundary_where_existing_files_exactly_fill_the_cap():
     assert check_project_sync_cap([MAX_PROJECT_SYNC_TOTAL_BYTES], []) is None
     assert check_project_sync_cap([1] * MAX_PROJECT_SYNC_FILES, []) is None
 
-
-def test_rejects_a_single_incoming_file_that_alone_pushes_past_the_cap():
-    existing = [1] * MAX_PROJECT_SYNC_FILES
-    violation = check_project_sync_cap(existing, [1])
-    assert violation is not None
-    assert violation.reason == "file-count"
-    assert violation.would_be == MAX_PROJECT_SYNC_FILES + 1

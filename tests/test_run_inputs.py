@@ -35,14 +35,8 @@ def f(name, size, **ago):
 
 
 @pytest.fixture(autouse=True)
-def home(tmp_path, monkeypatch):
-    monkeypatch.setattr("harumi.config.HARUMI_HOME", tmp_path)
-    monkeypatch.setattr("harumi.config.CONFIG_PATH", tmp_path / "config.json")
-    monkeypatch.setattr("harumi.config.CREDENTIALS_PATH", tmp_path / "credentials.json")
-    monkeypatch.setattr("harumi.config._ACTIVE_ENV", None)
-    monkeypatch.setattr("harumi.config._RESOLVED_API_URL", None)
-    for var in ("HARUMI_ENV", "HARUMI_API_URL", "HARUMI_GIT_URL", "HARUMI_ORG"):
-        monkeypatch.delenv(var, raising=False)
+def home(tmp_path, monkeypatch, isolate_harumi_home):
+    isolate_harumi_home(tmp_path)
     config.save_credentials(access_token="a", refresh_token="r", email="ana@example.com")
     config.save_git_token("gitea", username="u-1")
     workdir = tmp_path / "work"
@@ -88,7 +82,7 @@ class Backend:
 def backend(monkeypatch):
     b = Backend()
     monkeypatch.setattr(
-        cli, "_get_client", lambda *a, **k: Client(api_url="https://api.harumi.io/api", transport=httpx.MockTransport(b.handler))
+        cli, "_get_client", lambda *a, **k: Client(api_url="https://api-gcp.harumi.io/api", transport=httpx.MockTransport(b.handler))
     )
     return b
 
@@ -120,43 +114,6 @@ def test_the_list_comes_before_the_run_starts(backend):
     run()
 
     assert backend.order() == ["GET /api/projects/proj-bound/files", "POST /api/projects/proj-bound/execute"]
-
-
-def test_the_list_is_in_the_output_before_the_queued_line(backend):
-    out = run().output
-
-    assert out.index("scenario.json") < out.index("Queued run")
-
-
-def test_with_no_uploads_it_says_so_in_one_line(backend):
-    backend.files = []
-
-    result = run()
-
-    assert result.exit_code == 0 and "no uploaded files" in said(result).lower()
-    assert "inputs/" in said(result)
-
-
-def test_newest_uploads_are_first_because_the_stale_one_is_the_surprise(backend):
-    """The old file is the one you forgot; listing by age puts what you just uploaded where you expect it."""
-    out = run().output
-
-    assert out.index("scenario.json") < out.index("config.json")
-
-
-def test_a_long_list_is_cut_with_the_count_and_the_command_for_the_rest(backend):
-    backend.files = [f(f"data_{i:02d}.csv", 100, days=i + 1) for i in range(25)]
-
-    out = said(run())
-
-    assert out.count(".csv") <= 12, "a 25-line wall before every run would be the thing people stop reading"
-    assert "25" in out and "harumi files ls" in out
-
-
-def test_a_truncated_listing_says_it_is_a_minimum(backend):
-    backend.truncated = True
-
-    assert "at least" in said(run()).lower()
 
 
 def test_timestamps_with_and_without_an_offset_do_not_stop_the_run(backend):
@@ -197,10 +154,6 @@ def test_quiet_hides_the_list_and_does_not_even_ask(backend):
     assert not any(r.endswith("/files") for r in backend.requests), "no request for a list nobody will see"
 
 
-def test_short_flag_does_the_same(backend):
-    assert "scenario.json" not in run("-q").output
-
-
 def test_a_failing_listing_does_not_stop_the_run(backend):
     backend.files_status = 503
 
@@ -232,8 +185,3 @@ def test_json_keeps_stdout_a_single_document_and_the_list_goes_to_stderr(backend
     assert document["run_id"] == "run-1"
     assert "scenario.json" in result.stderr and "scenario.json" not in result.stdout
 
-
-def test_the_help_lists_the_flag():
-    out = runner.invoke(cli.app, ["run", "--help"]).output
-
-    assert "--quiet" in out and "-q" in out

@@ -1,7 +1,7 @@
 """Supabase OTP login flow against harumi-api's /users endpoints.
 
 Mirrors the flow harumi-api itself exposes (src/api/users/router.py):
-  POST /users/sign_up      {email}          -> creates the account, then sends a code
+  POST /users/sign_up      {email, ...}     -> creates the account, then sends a code
   POST /users/otp          {email}          -> sends a one-time code by email
                                                 (existing accounts only)
   POST /users/otp/verify   {email, token}   -> LoggedUser (access + refresh token)
@@ -9,20 +9,23 @@ Mirrors the flow harumi-api itself exposes (src/api/users/router.py):
 
 `/users/otp` calls Supabase's sign_in_with_otp with `should_create_user:
 False`, so it 422s with "Signups not allowed for otp" for an email with no
-existing Supabase account — use `request_otp(..., sign_up=True)` (`/users/sign_up`)
-to create the account first.
+existing Supabase account. New users register in the browser, which supplies the
+signup challenge, then enter the emailed code in the CLI.
 """
 
 from __future__ import annotations
 
 import time
+from contextlib import ExitStack
 from typing import Optional
 
 import httpx
 
+from harumi import iap
 from harumi.config import Config, clear_credentials, credentials_lock, load_credentials, save_credentials
 from harumi.errors import (
     ApiError,
+    CredentialsLockError,
     NotAuthenticatedError,
     SessionRefreshError,
     guard_json,
@@ -44,12 +47,13 @@ def request_otp(
 ) -> None:
     """Ask harumi-api to email a one-time login code to `email`.
 
-    If `sign_up` is True, hits `/users/sign_up` instead, which creates the
-    Supabase account first (needed the first time a new email logs in).
+    If `sign_up` is True, hits `/users/sign_up` instead. That legacy call cannot
+    create accounts when browser challenge enforcement is enabled.
     """
     path = "/users/sign_up" if sign_up else "/users/otp"
     with transport_errors_as_api_error(), httpx.Client(transport=transport, timeout=30.0) as client:
-        response = client.post(f"{config.api_url}{path}", json={"email": email})
+        response = client.post(f"{config.api_url}{path}", json={"email": email}, headers=iap.headers(config.api_url))
+    iap.raise_if_refused(config.api_url, response)
     _raise_for_status(response)
 
 
@@ -59,8 +63,9 @@ def verify_otp(
     """Exchange an emailed OTP code for a session, and persist it."""
     with transport_errors_as_api_error(), httpx.Client(transport=transport, timeout=30.0) as client:
         response = client.post(
-            f"{config.api_url}/users/otp/verify", json={"email": email, "token": token}
+            f"{config.api_url}/users/otp/verify", json={"email": email, "token": token}, headers=iap.headers(config.api_url)
         )
+    iap.raise_if_refused(config.api_url, response)
     _raise_for_status(response)
     user = LoggedUser.model_validate(guard_json(response).json())
     _persist(user, replace=True)
@@ -80,8 +85,9 @@ def refresh_session(
     """
     with transport_errors_as_api_error(), httpx.Client(transport=transport, timeout=30.0) as client:
         response = client.post(
-            f"{config.api_url}/users/refresh", json={"refresh_token": refresh_token}
+            f"{config.api_url}/users/refresh", json={"refresh_token": refresh_token}, headers=iap.headers(config.api_url)
         )
+    iap.raise_if_refused(config.api_url, response)
     if _session_refused(response.status_code):
         raise NotAuthenticatedError(expired=True, environment=config.environment)
     try:
@@ -172,6 +178,16 @@ def current_credentials() -> Optional[dict]:
     return load_credentials()
 
 
+def _can_sign_without_refresh(creds: dict) -> bool:
+    if not creds.get("access_token"):
+        return False
+    expires_at = creds.get("expires_at")
+    if expires_at is None:
+        return True
+    now = time.time()
+    return expires_at > now and (not creds.get("refresh_token") or expires_at > now + _EXPIRY_SKEW_SECONDS)
+
+
 def signing_session(
     config: Config, *, transport: Optional[httpx.BaseTransport] = None
 ) -> tuple[str, Optional[str]]:
@@ -183,15 +199,21 @@ def signing_session(
     stale and throws away the pair the other thread had just obtained. (Four threads sharing a login could make
     three refreshes where one was needed, and one of them could end with the user told to log in again.)
 
-    So both are read while holding the credentials lock, which `renew_session` also takes: nobody can renew between
-    the two reads. The lock is re-entrant within a thread, so the renewal `get_valid_access_token` may itself do for
-    a token near expiry does not deadlock.
-
-    The guarantee is only as good as the lock: `credentials_lock` carries on without it after its timeout (30
-    seconds), when the home folder is read-only, or on a platform with no file locking. There the pairing is best
-    effort again, which is no worse than before; it is not a promise.
+    Normally both are read under the credentials lock. If the lock is unavailable and the access token does not
+    need a refresh, sign with both values from one atomic credentials-file read instead. A 401 still goes through
+    `renew_session`, which adopts a rival's newer pair or refuses to refresh without the lock.
     """
-    with credentials_lock():
+    snapshot = load_credentials() or {}
+    can_sign = _can_sign_without_refresh(snapshot)
+    with ExitStack() as stack:
+        try:
+            # A valid snapshot needs no lock, so do not wait 30 seconds for a busy one.
+            stack.enter_context(credentials_lock(timeout=0) if can_sign else credentials_lock())
+        except CredentialsLockError:
+            # Recheck after attempting the lock: a near-expiry snapshot must never bypass renewal.
+            if can_sign and _can_sign_without_refresh(snapshot):
+                return snapshot["access_token"], snapshot.get("refresh_token") or None
+            raise
         token = get_valid_access_token(config, allow_refresh=True, transport=transport)
         refresh = (load_credentials() or {}).get("refresh_token") or None
         return token, refresh

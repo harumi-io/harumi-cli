@@ -26,6 +26,7 @@ Detailed flag reference, config/credential storage, troubleshooting, and the Pyt
 - [files](#files)
 - [dashboard](#dashboard)
 - [share](#share)
+- [keys](#keys)
 - [datasources](#datasources)
 - [schedules](#schedules)
 - [secrets](#secrets)
@@ -53,7 +54,7 @@ Logs into the **active environment** (see [Environments](#environments)). Each e
 - Already logged in to that environment with the same email? No code is sent: `login` just switches (and re-provisions the Gitea token). Run `harumi logout` first to force a fresh code.
 
 - Prompts for email if `--email` omitted, then prompts for the OTP code emailed by Supabase. Spaces in a pasted code are ignored. At a terminal a code the server refuses can be retyped (three tries); with no terminal it fails once, so piped input is never consumed by retries. A refused code is reported as "That code was not accepted" (never as an HTTP status); a 429 says to wait a minute and stops asking. An email with no account says so and offers `--signup`.
-- `--signup`: creates the Supabase account first. Required the *first* time a new email logs in.
+- `--signup`: opens browser registration for a new email. Submit the form there, then enter the emailed code in the CLI rather than the browser. Without an interactive terminal it prints the registration URL and exits; register there, then run `harumi login`. With a custom API URL, set `HARUMI_PLATFORM_URL` to its matching web app first.
 - On success, stores `access_token`/`refresh_token` at `~/.harumi/credentials.json` (mode `0600`, written atomically; a new login replaces the whole file, so another account's git token never survives), then calls `POST /git/credentials` to provision a per-user Gitea personal access token (`git_token` + `git_url`), used by `harumi new`/`import`/`clone`/`link` and `harumi run` for git-over-HTTPS.
 - Best-effort workspace resolution (skipped when `HARUMI_ORG` is set). No organizations: the personal workspace, automatically. A saved org you still belong to: kept. Otherwise, at a terminal, a menu of your organizations plus "Personal workspace" (the choice is saved). With no terminal it never prompts: exactly one org is stored, several mean the personal workspace plus a printed table and the `harumi org use` hint.
 - At a terminal, a successful login ends with the quick-start menu (new project / import / clone, or run inside a project folder); scripts and agents get no menu.
@@ -86,8 +87,8 @@ There is no `env` command (a hidden stub points at `harumi login`). Two environm
 
 | Env | API | Gitea | Access |
 |---|---|---|---|
-| `production` (default) | `https://api.harumi.io/api` | `https://git.harumi.io` | public |
-| `staging` | `https://api.dev.harumi.io/api` | `https://git.dev.harumi.io` | internal, VPN-only |
+| `production` (default) | `https://api-gcp.harumi.io/api` | `https://git-gcp.harumi.io` | public |
+| `staging` | `https://api-gcp.dev.harumi.io/api` | `https://git-gcp.dev.harumi.io` | internal, behind Google IAP |
 
 - **Choosing one:** Harumi staff pick at `harumi login` (see above); the choice is saved in `~/.harumi/config.json`. To switch, run `harumi login` and pick the other one.
 - **One command elsewhere:** `harumi --env staging <command>` (hidden flag) or `HARUMI_ENV=staging`. Not saved. This is what agents and scripts should use, since they are never shown a menu.
@@ -96,7 +97,7 @@ Selection precedence: `--env` (top-level flag) > `HARUMI_ENV` > the choice made 
 
 **Each environment has its own Supabase, so each has its own stored session** (`~/.harumi/environments/<env>/credentials.json`). Switching never logs you out of the other. `--api-url`/`--git-url` (and `HARUMI_API_URL`/`HARUMI_GIT_URL`) still override the active environment's endpoints for local development without changing which environment you're on.
 
-Staging is only offered to `@harumi.io` emails as a convenience; the real access gate is an account in staging's Supabase plus the VPN.
+Staging is only offered to `@harumi.io` emails as a convenience; the real access gate is an account in staging's Supabase plus Google IAP access (`gcloud auth login` and a personal IAP service account).
 
 ## `profile`
 
@@ -410,6 +411,19 @@ Manages `/projects/{id}/share-links*` — a project's public, unauthenticated da
 `--project` on every subcommand overrides the `.harumi` binding.
 
 
+## `keys`
+
+```
+harumi keys list [--json]
+harumi keys rm KEY [--yes]
+```
+
+Manages the signed-in user's own `pk_` API keys (`/keys`). **There is no `create` or `rotate`**: the API asks for a fresh authenticator code for those, and the CLI signs in by an emailed code and cannot ask for one. Do them in the web app, under Settings > API keys; the CLI says so when there are no keys, and after a revoke. Revoking needs no second factor, so a leaked key can be killed from a terminal or a script.
+
+- **`list`**: `GET /keys`. A table of `id` (first 8), `name`, `scopes` (`outputs:read`, `runs:write`), `projects` (how many the key reaches), `state` (`active`, `expired`, `revoked`), `last used` and `expires`. `--json` has `id`, `name`, `scopes`, `project_ids`, `created_at`, `expires_at`, `last_used_at`, `revoked_at` and `state`. **The key itself is never printed**, not even masked: the API only returns the full secret when a key is created or rotated.
+- **`rm`**: `DELETE /keys/{id}`. `KEY` is the key's id, the start of its id (when it names one key), or its exact name. It lists first to resolve `KEY` and to name the key in the question, then asks (`--yes` skips it). Anything using the key stops working immediately; this cannot be undone. A key that is already revoked is reported and nothing is sent. With no terminal and no `--yes` it is refused, like every confirmation.
+- Keys are for **server-side** use only: anyone holding one acts as its creator on the listed projects. Never put one in browser code or a public repository.
+
 ## `datasources`
 
 Real endpoints, live today (`harumi-api/src/api/datasources/router.py`). Scoped per-project by `(project_id, name)`.
@@ -606,7 +620,7 @@ Every command that deletes or removes something follows one rule, from `projects
 | At a terminal, no `--yes` | Asks `[y/N]`. Enter is **No**. Declining prints `Aborted.` and **exits 1**, so `harumi org rm X && deploy` stops. |
 | No terminal (a script, CI, an agent, a pipe), no `--yes` | **Refuses at once**: `Cannot ask here: no interactive terminal. Run it again with --yes to go ahead.` and exits 1. It never prints a prompt into a log and waits, and a `y` piped to stdin is **not** consent (it was not given to this question). |
 
-The commands: `projects rm`, `files rm`, `share rm`, `share rotate`, `share update --no-password`, `datasources rm`, `tags rm`, `schedules rm`, `secrets rm`, `memories rm`, `org rm`, `org rm-member`, `org leave`, `org invitations decline`. The deprecated `repo rm` / `repo branch-rm` keep their old y/N until they are removed in 1.0.0.
+The commands: `projects rm`, `files rm`, `keys rm`, `share rm`, `share rotate`, `share update --no-password`, `datasources rm`, `tags rm`, `schedules rm`, `secrets rm`, `memories rm`, `org rm`, `org rm-member`, `org leave`, `org invitations decline`. The deprecated `repo rm` / `repo branch-rm` keep their old y/N until they are removed in 1.0.0.
 
 - **The permanent ones that take other things with them ask you to type the name** instead of `y`: `projects rm` (the project name) and `org rm` (the organization name, exactly: case and spaces count; Enter is a no). An agent passes `--yes` and still must name the project or organization (`--yes` with no name is refused).
 - **The question says which one**, not a UUID: a schedule by its cron, branch and command, a memory by its text, a file by its name and size, a share link by its label.
@@ -649,10 +663,11 @@ Within the active environment, URL/org overrides (highest first): **CLI flags > 
 
 | Symptom / error | Cause | Fix |
 |---|---|---|
-| `Error: You're not logged in.` or `Error: Your Harumi session has expired.` (both go on to say to run harumi login) | No session, or it ended | Ask user to run `harumi login` (an agent must never automate the emailed code) |
-| `Error: Could not renew your login: harumi-api returned HTTP 403 ...` | A firewall, proxy or outage blocked the token refresh; the session may be fine | Check network/VPN and retry; logging in again will not help |
-| `Couldn't connect to Harumi: the connection was refused.` / `Harumi didn't answer in time.` / `The connection to Harumi was cut off.` | Harumi is down or unreachable. Each is followed by a link to the status page | `harumi status`; retry in a minute. On `staging` it also asks whether the VPN is connected |
-| `Couldn't find Harumi's address (the DNS lookup failed).` | Your network, not Harumi: no internet, or a DNS problem (on staging, the VPN) | Check the connection. The status page is not offered, as it would not help |
+| `Error: You're not logged in.` or `Error: Your Harumi session has expired.` (or the message naming `on production` / `on staging`) | No session, or it ended for that environment | Ask the user to run the login command printed in the error (an agent must never automate the emailed code) |
+| `Error: Could not renew your login: harumi-api returned HTTP 403 ...` | A firewall, proxy or outage blocked the token refresh; the session may be fine | Check network/proxy and retry; logging in again will not help |
+| `Error: Could not lock your Harumi login` | Renewal or a credential write needs the lock, but another command is using it or the directory/filesystem cannot be locked | Wait and retry; if it persists, check directory permissions and filesystem locking. This is not a logout; an unexpired token can still be used for requests |
+| `Couldn't connect to Harumi: the connection was refused.` / `Harumi didn't answer in time.` / `The connection to Harumi was cut off.` | Harumi is down or unreachable. Each is followed by a link to the status page | `harumi status`; retry in a minute |
+| `Couldn't find Harumi's address (the DNS lookup failed).` | Your network, not Harumi: no internet, or a DNS problem | Check the connection. The status page is not offered, as it would not help |
 | `Couldn't make a secure connection to Harumi: its certificate wasn't trusted.` | A company proxy that re-signs HTTPS traffic | Point `SSL_CERT_FILE` at the company's CA certificate file |
 | `...it may have gone through before the connection failed. Look at the current state before you try again.` | A request that changes something (a run, a create, a delete) was sent and the answer never came | Look first (`harumi runs list`, `... list`); repeating it blindly can do it twice. Not said when the connection never opened |
 | `Got a web page (HTTP 502) instead of an answer from Harumi` | A proxy, firewall, captive-portal or outage page replied for harumi-api. Its text is not shown | A 502/503/504 also offers the status page; otherwise ask your network admin |
@@ -663,7 +678,8 @@ Within the active environment, URL/org overrides (highest first): **CLI flags > 
 | `harumi-api returned HTTP 422: ... Signups not allowed for otp` | New email, no account | Re-run `harumi login --signup` |
 | `Provide --project or run from a directory bound to a project` | No `--project` and `.harumi/config.json` missing in cwd + parents, and no terminal to ask on (at a terminal the CLI shows an arrow-key list of your projects instead; an agent has no terminal, so it must pass `--project`) | `harumi new`/`harumi clone <ID>` (nothing/existing project) or `harumi import` (existing folder) or `harumi link --project <ID>` (already checked out), or pass `--project` |
 | `No Gitea token found. Run harumi login` | `git_token` absent in credentials | `harumi login` again |
-| `git push failed: ...` | Network (on staging, the VPN not connected) or bad credentials | Check the network (and VPN on staging); re-run `harumi login` to refresh token |
+| `Error: Google IAP refused the request (HTTP 401)` | Staging only: IAP did not accept the token `gcloud` made (not your Harumi login) | `gcloud auth login`, check you have a personal IAP service account (harumi-infra-gcp), retry; logging in to Harumi again will not help |
+| `git push failed: ...` | Network, (on staging) no IAP access, or bad credentials | Check the network (on staging, `gcloud auth login`); re-run `harumi login` to refresh token |
 | `git not found` | git missing from PATH | Install git |
 | `Run ended with status: failed` | Solver code raised or exited non-zero | `harumi runs get <RUN_ID>` for stdout/stderr/error |
 | `No run id returned; cannot watch this run` | Backend didn't return a `project_run_id` | Check `harumi runs list` manually |
@@ -752,4 +768,3 @@ project = client.create_project("New Project")  # project.repo is None if unprov
 **`Client(token=...)`** takes a bearer token you already have, for a pipeline with no `harumi login`. It is sent as given. The stored login is not used and neither are the stored settings (a host or organization saved by `harumi login`/`org use` does not apply, so the token only goes where the `Client`'s arguments or the `HARUMI_API_URL`/`HARUMI_ORG` variables say); nothing is saved, and the token is hidden from `repr` and from errors. An empty string is refused, so an unset environment variable cannot fall back to a stored login without a word. There is no session behind it, so a 401 raises `NotAuthenticatedError` at once (no refresh, no retry), and `login`/`logout` raise `HarumiError`. **Harumi does not issue long-lived tokens yet** (harumi-cli#124): a session's access token lasts about an hour. **The library is not a stability promise**: methods, models and fields can change in any release; prefer the CLI's `--json` output for anything a script depends on.
 
 `Client(api_url=..., git_url=..., org_id=...)` accepts the same overrides as the CLI flags. Requires the user to have run `harumi login` at least once, unless you pass `token=` (above).
-
