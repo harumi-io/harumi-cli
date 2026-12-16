@@ -832,7 +832,10 @@ def test_import_writes_a_minimal_manifest_when_the_folder_has_none(api, git_ops,
     result = runner.invoke(cli.app, ["import", str(folder)])
 
     assert result.exit_code == 0, result.output
-    assert "or_python_small" in (folder / "harumi.toml").read_text()
+    manifest_text = (folder / "harumi.toml").read_text()
+    assert "or_python_small" in manifest_text
+    assert "[output]" in manifest_text
+    assert 'dir = "output"' in manifest_text
     assert git_ops["push_folder"][0]["folder"] == folder
     assert (folder / ".harumi" / "config.json").exists()
 

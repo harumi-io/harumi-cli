@@ -2508,10 +2508,51 @@ def link(
 
 _DEFAULT_HARUMI_TOML = """\
 # harumi.toml — how Harumi runs this project.
-# Committed alongside your code: a run is whatever this file says, on the live branch.
+# Committed alongside your code: a run is whatever this file says, on the live branch (main).
+
 [run]
+# Command Harumi executes for each run.
 command = "python main.py"
+
+# Compute kernel: sets CPU/RAM and the solver image.
+# One of: or_python_small | or_python_medium | or_python_large | or_python_xlarge
+# (or a gurobi_python_* spec for licensed Gurobi solves).
 kernel = "or_python_small"
+
+[output]
+# Directory Harumi collects run outputs from (defaults to "output").
+# Write output/output.json here to populate dashboard/*.toml widgets and [[output.kpi]].
+dir = "output"
+
+# [[output.kpi]]
+# Optional KPIs read from output/output.json for comparing runs and branches.
+# key       = "objective"       # dotted path into output/output.json
+# label     = "Total cost"      # optional; defaults to key
+# direction = "min"             # min | max | none
+# unit      = "USD"             # optional
+# primary   = true              # at most one; decides the winner
+
+# [[inputs]]
+# Optional typed run parameters exposed in dashboard controls and the Run dialog.
+# Scalar values are written to inputs/params.json and $HARUMI_INPUT_<NAME>.
+# name    = "demand_multiplier" # number|integer|boolean|enum|string|date|json|file|table
+# type    = "number"
+# default = 1.0
+# min     = 0.5
+# max     = 2.0
+
+# [app]
+# App (Streamlit) entrypoint, served from the live branch.
+# entrypoint = "app.py"
+
+# [datasource]
+# Read-only SQL materialized to CSVs (default data/<name>.csv) before each run.
+# dir = "data"
+#
+# [[datasource.query]]
+# name       = "shifts"                      # -> data/shifts.csv
+# datasource = "AFM"                         # a connection configured on the project
+# query      = "SELECT id, start_at FROM shifts"
 """
 
 
