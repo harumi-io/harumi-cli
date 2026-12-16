@@ -2,6 +2,86 @@
   "cli_version": "1.1.1",
   "commands": [
     {
+      "path": "agent-hooks install",
+      "help": "Register session hooks so linked projects automatically sync local coding sessions.",
+      "params": [
+        {
+          "opts": [
+            "--agent",
+            "-a"
+          ],
+          "secondary_opts": [],
+          "kind": "option",
+          "type": "str",
+          "required": false,
+          "multiple": true,
+          "default": null,
+          "help": "Target agent(s): claude-code, codex, opencode. Default: auto-detect."
+        },
+        {
+          "opts": [
+            "--dry-run"
+          ],
+          "secondary_opts": [],
+          "kind": "option",
+          "type": "boolean",
+          "required": false,
+          "multiple": false,
+          "default": false,
+          "help": "Print the config files that would be updated without writing."
+        }
+      ]
+    },
+    {
+      "path": "agent-hooks status",
+      "help": "Show which local AI coding agents have Harumi conversation-sync hooks installed.",
+      "params": [
+        {
+          "opts": [
+            "--json"
+          ],
+          "secondary_opts": [],
+          "kind": "option",
+          "type": "boolean",
+          "required": false,
+          "multiple": false,
+          "default": false,
+          "help": "Print JSON on stdout instead of a table, for scripts."
+        }
+      ]
+    },
+    {
+      "path": "agent-hooks uninstall",
+      "help": "Remove Harumi conversation-sync hooks from local AI coding agents.",
+      "params": [
+        {
+          "opts": [
+            "--agent",
+            "-a"
+          ],
+          "secondary_opts": [],
+          "kind": "option",
+          "type": "str",
+          "required": false,
+          "multiple": true,
+          "default": null,
+          "help": "Target agent(s): claude-code, codex, opencode. Default: all."
+        },
+        {
+          "opts": [
+            "--dry-run"
+          ],
+          "secondary_opts": [],
+          "kind": "option",
+          "type": "boolean",
+          "required": false,
+          "multiple": false,
+          "default": false,
+          "help": "Print the config files that would be updated without writing."
+        }
+      ]
+    },
+    {
       "path": "agent-skills install",
       "help": "Copy the harumi-cli and harumi-cli-setup skills onto this machine.",
       "params": [
@@ -2972,6 +3052,134 @@
           "multiple": false,
           "default": null,
           "help": "Project id. Uses the .harumi binding if omitted; at a terminal with neither, you pick from a list."
+        },
+        {
+          "opts": [
+            "--api-url"
+          ],
+          "secondary_opts": [],
+          "kind": "option",
+          "type": "str",
+          "required": false,
+          "multiple": false,
+          "default": null,
+          "help": "Use another harumi-api (self-hosted or local)."
+        },
+        {
+          "opts": [
+            "--org"
+          ],
+          "secondary_opts": [],
+          "kind": "option",
+          "type": "str",
+          "required": false,
+          "multiple": false,
+          "default": null,
+          "help": "Run this command in another organization, by id. `harumi org use` sets the default."
+        }
+      ]
+    },
+    {
+      "path": "memories sync",
+      "help": "Sync a local IDE agent session into project memories when auto_memories is enabled.",
+      "params": [
+        {
+          "opts": [
+            "--agent",
+            "-a"
+          ],
+          "secondary_opts": [],
+          "kind": "option",
+          "type": "str",
+          "required": true,
+          "multiple": false,
+          "default": null,
+          "help": "Source agent: claude_code, codex, opencode."
+        },
+        {
+          "opts": [
+            "--transcript"
+          ],
+          "secondary_opts": [],
+          "kind": "option",
+          "type": "path",
+          "required": false,
+          "multiple": false,
+          "default": null,
+          "help": "Path to the session transcript file."
+        },
+        {
+          "opts": [
+            "--session-id"
+          ],
+          "secondary_opts": [],
+          "kind": "option",
+          "type": "str",
+          "required": false,
+          "multiple": false,
+          "default": null,
+          "help": "External session identifier."
+        },
+        {
+          "opts": [
+            "--cwd"
+          ],
+          "secondary_opts": [],
+          "kind": "option",
+          "type": "path",
+          "required": false,
+          "multiple": false,
+          "default": null,
+          "help": "Working directory used to resolve .harumi/config.json."
+        },
+        {
+          "opts": [
+            "--stdin"
+          ],
+          "secondary_opts": [],
+          "kind": "option",
+          "type": "boolean",
+          "required": false,
+          "multiple": false,
+          "default": false,
+          "help": "Read the agent hook JSON payload from standard input."
+        },
+        {
+          "opts": [
+            "--background"
+          ],
+          "secondary_opts": [],
+          "kind": "option",
+          "type": "boolean",
+          "required": false,
+          "multiple": false,
+          "default": false,
+          "help": "Detach and return immediately (for IDE hooks)."
+        },
+        {
+          "opts": [
+            "--project",
+            "-p"
+          ],
+          "secondary_opts": [],
+          "kind": "option",
+          "type": "str",
+          "required": false,
+          "multiple": false,
+          "default": null,
+          "help": "Project id. Uses the .harumi binding if omitted."
+        },
+        {
+          "opts": [
+            "--json"
+          ],
+          "secondary_opts": [],
+          "kind": "option",
+          "type": "boolean",
+          "required": false,
+          "multiple": false,
+          "default": false,
+          "help": "Print JSON on stdout instead of a table, for scripts."
         },
         {
           "opts": [

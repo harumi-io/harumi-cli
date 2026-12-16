@@ -172,6 +172,7 @@ from rich.table import Table
 from rich.text import Text
 
 from harumi import __version__, auth, iap, interactive, json_out, models, quickstart, update
+from harumi import hooks as hooks_mod
 from harumi import skills as skills_mod
 from harumi.client import Client, upload_is_staged
 from harumi.file_sync_cap import (
@@ -2135,6 +2136,89 @@ def agent_skills_install(
     for label, folder in skills_mod.destinations(written, project=project):
         names = ", ".join(sorted(p.name for p in written if p.parent == folder))
         console.print(f"[bold green]Installed[/bold green] for {escape(label)}: {escape(names)} in {escape(_under_home(folder))}", soft_wrap=True)
+
+
+# ---------------------------------------------------------------------------
+# harumi agent-hooks — install/remove local IDE conversation-sync hooks
+# ---------------------------------------------------------------------------
+
+agent_hooks_app = _typer(
+    help="Install conversation-sync hooks for local AI coding agents (Claude Code, Codex, OpenCode).",
+    no_args_is_help=True,
+)
+app.add_typer(agent_hooks_app, name="agent-hooks")
+
+
+@agent_hooks_app.command("install")
+def agent_hooks_install(
+    agent: Optional[list[str]] = typer.Option(
+        None,
+        "--agent",
+        "-a",
+        help=f"Target agent(s): {', '.join(hooks_mod.HOOK_AGENTS)}. Default: auto-detect.",
+    ),
+    dry_run: bool = typer.Option(
+        False, "--dry-run", help="Print the config files that would be updated without writing."
+    ),
+) -> None:
+    """Register session hooks so linked projects automatically sync local coding sessions."""
+    try:
+        results = hooks_mod.install_hooks(agent_keys=agent, dry_run=dry_run)
+    except ValueError as exc:
+        _fail(escape(str(exc)))
+        return
+    for name, path, changed in results:
+        where = escape(_under_home(path))
+        if dry_run:
+            verb = "Would install" if changed else "Already installed"
+            console.print(f"[dim]{verb}:[/dim] {escape(name)} -> {where}", soft_wrap=True)
+        elif changed:
+            console.print(f"[bold green]Installed[/bold green] hook for {escape(name)} in {where}", soft_wrap=True)
+        else:
+            console.print(f"[dim]Already installed[/dim] for {escape(name)} in {where}", soft_wrap=True)
+
+
+@agent_hooks_app.command("uninstall")
+def agent_hooks_uninstall(
+    agent: Optional[list[str]] = typer.Option(
+        None,
+        "--agent",
+        "-a",
+        help=f"Target agent(s): {', '.join(hooks_mod.HOOK_AGENTS)}. Default: all.",
+    ),
+    dry_run: bool = typer.Option(
+        False, "--dry-run", help="Print the config files that would be updated without writing."
+    ),
+) -> None:
+    """Remove Harumi conversation-sync hooks from local AI coding agents."""
+    try:
+        results = hooks_mod.uninstall_hooks(agent_keys=agent, dry_run=dry_run)
+    except ValueError as exc:
+        _fail(escape(str(exc)))
+        return
+    for name, path, changed in results:
+        where = escape(_under_home(path))
+        if dry_run:
+            verb = "Would remove" if changed else "Not installed"
+            console.print(f"[dim]{verb}:[/dim] {escape(name)} ({where})", soft_wrap=True)
+        elif changed:
+            console.print(f"[bold green]Removed[/bold green] hook for {escape(name)} from {where}", soft_wrap=True)
+        else:
+            console.print(f"[dim]Not installed[/dim] for {escape(name)}", soft_wrap=True)
+
+
+@agent_hooks_app.command("status")
+def agent_hooks_status(
+    as_json: bool = _JSON,
+) -> None:
+    """Show which local AI coding agents have Harumi conversation-sync hooks installed."""
+    statuses = hooks_mod.hook_statuses()
+    if as_json:
+        _emit_json([{"agent": s.agent, "installed": s.installed, "detected": s.detected, "path": str(s.path)} for s in statuses])
+        return
+    for s in statuses:
+        state = "[green]installed[/green]" if s.installed else ("[dim]not installed[/dim]" if s.detected else "[dim]not detected[/dim]")
+        console.print(f"{escape(s.agent)}: {state} ({escape(_under_home(s.path))})", soft_wrap=True)
 
 
 # ---------------------------------------------------------------------------
@@ -6737,6 +6821,79 @@ def memories_rm(
     console.print(f"[bold red]Deleted[/bold red] memory [bold]{memory.id}[/bold].")
 
 
+@memories_app.command("sync")
+@_handle_errors
+def memories_sync(
+    agent: str = typer.Option(..., "--agent", "-a", help=f"Source agent: {', '.join(hooks_mod.SOURCE_AGENTS)}."),
+    transcript: Optional[Path] = typer.Option(None, "--transcript", help="Path to the session transcript file."),
+    session_id: Optional[str] = typer.Option(None, "--session-id", help="External session identifier."),
+    cwd: Optional[Path] = typer.Option(None, "--cwd", help="Working directory used to resolve .harumi/config.json."),
+    use_stdin: bool = typer.Option(False, "--stdin", help="Read the agent hook JSON payload from standard input."),
+    background: bool = typer.Option(False, "--background", help="Detach and return immediately (for IDE hooks)."),
+    project: Optional[str] = typer.Option(None, "--project", "-p", help="Project id. Uses the .harumi binding if omitted."),
+    as_json: bool = _JSON,
+    api_url: Optional[str] = _API_URL,
+    org: Optional[str] = _ORG,
+) -> None:
+    """Sync a local IDE agent session into project memories when auto_memories is enabled."""
+    if agent not in hooks_mod.SOURCE_AGENTS:
+        _fail(f"Invalid --agent {agent!r}. Use one of: {', '.join(hooks_mod.SOURCE_AGENTS)}.")
+        return
+
+    raw_stdin: Optional[str] = None
+    payload: Optional[dict[str, Any]] = None
+    if use_stdin:
+        raw_stdin = sys.stdin.read()
+        if raw_stdin.strip():
+            try:
+                parsed = json.loads(raw_stdin)
+            except json.JSONDecodeError:
+                _fail("Invalid JSON on stdin.")
+                return
+            if isinstance(parsed, dict):
+                payload = parsed
+
+    if background:
+        hooks_mod.spawn_background_sync(
+            source_agent=agent,
+            raw_stdin=raw_stdin,
+            session_id=session_id,
+            transcript_path=transcript,
+            cwd=cwd,
+            project_id=project,
+        )
+        if as_json:
+            _emit_json({"status": "queued"})
+        return
+
+    resolved_cwd = cwd or (Path(str(payload["cwd"])).expanduser() if payload and payload.get("cwd") else Path.cwd())
+    resolved_project = hooks_mod.resolve_project_for_dir(resolved_cwd, project)
+    if not resolved_project:
+        if as_json:
+            _emit_json({"status": "unlinked"})
+        return
+
+    if not auth.has_session():
+        if as_json:
+            _emit_json({"status": "unauthenticated", "project_id": resolved_project})
+        return
+
+    client = _get_client(api_url=api_url, org=org)
+    result = hooks_mod.sync_conversation(
+        source_agent=agent,
+        session_id=session_id,
+        transcript_path=transcript,
+        payload=payload,
+        cwd=resolved_cwd,
+        project_id=resolved_project,
+        client=client,
+    )
+    if as_json:
+        _emit_json(result)
+        return
+    console.print(f"Sync {escape(result['status'])} for project {escape(resolved_project[:8])}.")
+
+
 # ---------------------------------------------------------------------------
 # harumi org
 # ---------------------------------------------------------------------------
@@ -7205,7 +7362,7 @@ _PANELS: dict[str, list[str]] = {
     "Get started": ["login", "start", "new", "import", "clone", "link", "examples"],
     "Run and results": ["run", "runs", "compare", "check", "specs", "usage"],
     "Project": ["projects", "issues", "files", "dashboard", "share", "datasources", "tags", "schedules", "secrets", "memories", "skills"],
-    "Account and team": ["whoami", "logout", "profile", "keys", "org", "agent-skills"],
+    "Account and team": ["whoami", "logout", "profile", "keys", "org", "agent-skills", "agent-hooks"],
     "Help and updates": ["status", "whats-new"],
 }
 

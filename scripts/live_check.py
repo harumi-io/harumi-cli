@@ -159,6 +159,7 @@ TIERS: dict[str, tuple[str, str]] = {
     "memories add": (CANARY, ""),
     "memories edit": (CANARY, ""),
     "memories rm": (CANARY, ""),
+    "memories sync": (MANUAL, "requires a local IDE transcript and an opted-in project"),
     # -- issues (the canary project's own Gitea repo) ---------------------------
     "issues list": (READ, ""),
     "issues view": (READ, ""),
@@ -195,6 +196,9 @@ TIERS: dict[str, tuple[str, str]] = {
     "dashboard widgets": (LOCAL, ""),
     "dashboard validate": (LOCAL, ""),
     "agent-skills install": (LOCAL, "run with --dry-run so it never writes real skill dirs"),
+    "agent-hooks install": (LOCAL, "run with --dry-run so it never writes real IDE configs"),
+    "agent-hooks uninstall": (LOCAL, "run with --dry-run so it never writes real IDE configs"),
+    "agent-hooks status": (LOCAL, ""),
 }
 
 

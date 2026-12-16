@@ -70,6 +70,7 @@ class Project(BaseModel):
     notebook_ids: list[str] = Field(default_factory=list)
     blueprint_slug: Optional[str] = None
     role_name: Optional[str] = None
+    auto_memories: bool = False
     created_at: Optional[datetime] = None
     updated_at: Optional[datetime] = None
     # Set when the project is in the Trash (harumi-api's projects/schemas.py:Project.deleted_at): the moment it was
@@ -520,6 +521,15 @@ class MemoryList(BaseModel):
     model_config = ConfigDict(extra="allow")
 
     memories: list[Memory] = []
+
+
+class ConversationIngestResult(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    status: str
+    created: int = 0
+    updated: int = 0
+    deleted: int = 0
 
 
 # ---------------------------------------------------------------------------

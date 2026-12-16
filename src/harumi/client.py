@@ -32,6 +32,7 @@ from harumi.models import (
     TagInfo,
     BlueprintSummary,
     ConnectionTestResponse,
+    ConversationIngestResult,
     CreditUsage,
     Datasource,
     DatasourceList,
@@ -988,6 +989,24 @@ class Client:
             "DELETE", f"/projects/{project_id}/memories/{_q(memory_id)}"
         )
         return Memory.model_validate(response.json())
+
+    def ingest_memories(
+        self,
+        project_id: str,
+        source_agent: str,
+        external_session_id: str,
+        turns: list[dict[str, str]],
+    ) -> ConversationIngestResult:
+        response = self.api.request(
+            "POST",
+            f"/projects/{project_id}/memories/ingest",
+            json={
+                "source_agent": source_agent,
+                "external_session_id": external_session_id,
+                "turns": turns,
+            },
+        )
+        return ConversationIngestResult.model_validate(response.json())
 
     # -- Organizations / members ------------------------------------------
 
