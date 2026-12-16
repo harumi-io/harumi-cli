@@ -3108,6 +3108,63 @@ def _clone_impl(
 # harumi start — the one entry point for "how do I begin"
 # ---------------------------------------------------------------------------
 
+def _ask_upload_workspace(client) -> Optional[tuple[bool, Optional[str]]]:
+    """Ask which workspace to upload into (an organization or personal), if there is a choice.
+
+    Returns ``(personal, org_id)`` or ``None`` if the user backed out. When the
+    account belongs to no organizations (or the list cannot be fetched), personal
+    is the only workspace so nothing is asked.
+    """
+    list_orgs = getattr(client, "list_organizations", None)
+    if list_orgs is None:
+        return False, None
+    try:
+        orgs = list_orgs()
+    except (CredentialsLockError, NotAuthenticatedError, ApiUnreachableError):
+        raise
+    except HarumiError:
+        return False, None
+    if not orgs:
+        return False, None
+
+    current_org = client.config.org_id
+    default_value = (
+        current_org
+        if current_org and any(o.id == current_org for o in orgs)
+        else PERSONAL_WORKSPACE
+    )
+    if interactive.is_interactive():
+        picked = interactive.select(
+            "Which workspace do you want to upload to?",
+            _workspace_options(orgs),
+            default=default_value,
+        )
+        if picked is None:
+            return None
+    else:
+        console.print("[bold]Which workspace do you want to upload to?[/bold]\n")
+        for idx, org in enumerate(orgs, 1):
+            role = org.role_name or org.role
+            suffix = f" ({role})" if role else ""
+            console.print(f"  {idx}. {escape(_printable(org.business_name))}{suffix}")
+        personal_num = len(orgs) + 1
+        console.print(f"  {personal_num}. Personal workspace")
+        valid = {str(idx): org.id for idx, org in enumerate(orgs, 1)}
+        valid[str(personal_num)] = PERSONAL_WORKSPACE
+        default_num = next(
+            (str(idx) for idx, org in enumerate(orgs, 1) if org.id == current_org),
+            str(personal_num),
+        )
+        picked_num = ""
+        while picked_num not in valid:
+            picked_num = typer.prompt(f"Workspace (1-{personal_num})", default=default_num)
+        picked = valid[picked_num]
+
+    if picked == PERSONAL_WORKSPACE:
+        return True, None
+    return False, str(picked)
+
+
 @app.command()
 @_handle_errors
 def start() -> None:
@@ -3138,14 +3195,13 @@ def start() -> None:
         choice = ""
         while choice not in {"1", "2", "3"}:
             choice = typer.prompt("Choice (1/2/3)")
-    if choice in {"1", "2"}:
-        # Both create a project in the configured org (or Personal): check
-        # that workspace before asking for a name or path. Cloning (3) stays
-        # open: a read-only project can still be fetched.
-        client = _get_client()
-        _require_entitled_workspace(client, client.config.org_id)
 
     if choice == "1":
+        # Creating a project in the configured org (or Personal): check
+        # that workspace before asking for a name. Cloning (3) stays open:
+        # a read-only project can still be fetched.
+        client = _get_client()
+        _require_entitled_workspace(client, client.config.org_id)
         name = _ask_project_name(None)
         _new_impl(
             name=name,
@@ -3159,15 +3215,20 @@ def start() -> None:
         )
     elif choice == "2":
         path_str = typer.prompt("Path to the folder", default=".")
+        client = _get_client()
+        workspace = _ask_upload_workspace(client)
+        if workspace is None:
+            return
+        personal, chosen_org = workspace
         _push_impl(
             path=Path(path_str),
             project_name=None,
             from_git=None,
             bind=True,
-            personal=False,
+            personal=personal,
             api_url=None,
             git_url=None,
-            org=None,
+            org=chosen_org,
         )
     else:
         _clone_impl(project=None, dir=None, api_url=None, git_url=None, org=None)
