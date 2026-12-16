@@ -986,6 +986,81 @@ def test_start_dispatches_to_new_when_the_user_has_nothing_yet(api, git_ops, tmp
     assert (tmp_path / "widget" / ".harumi" / "config.json").exists()
 
 
+def test_start_folder_upload_asks_workspace_and_uploads_to_chosen_org(api, git_ops, tmp_path):
+    from harumi.config import Config, save_git_token
+
+    folder = tmp_path / "solver"
+    folder.mkdir()
+    (folder / "main.py").write_text("print(1)\n")
+    save_git_token("gitea-token", username="dev@harumi.test")
+    api.route("GET", "/api/users/organizations", [{"id": "org-1", "business_name": "Acme", "role": "owner"}])
+    api.route(
+        "GET",
+        "/api/billing/entitlement/me",
+        _entitlement_body(
+            personal_active=False,
+            orgs=[{"customer_id": "org-1", "name": "Acme", "active": True, "tier": "enterprise", "reason": None}],
+        ),
+    )
+    api.route("POST", "/api/projects", {"id": "proj-org", "name": "solver", "customer_id": "org-1", "notebook_ids": []})
+    _route_project_repo(api, "proj-org", "solver")
+
+    result = runner.invoke(cli.app, ["start"], input=f"2\n{folder}\n1\n")
+
+    assert result.exit_code == 0, result.output
+    assert api.body_for("POST", "/api/projects") == {"name": "solver", "customer_id": "org-1"}
+    assert len(git_ops["push_folder"]) == 1
+    assert Config.load().org_id is None
+
+
+def test_start_folder_upload_interactive_can_choose_personal_over_configured_org(
+    api, git_ops, tmp_path, at_a_terminal, monkeypatch
+):
+    from harumi.config import Config, save_git_token
+
+    Config.load().save_org_id("org-1")
+    folder = tmp_path / "solver"
+    folder.mkdir()
+    (folder / "main.py").write_text("print(1)\n")
+    save_git_token("gitea-token", username="dev@harumi.test")
+    api.route("GET", "/api/users/organizations", [{"id": "org-1", "business_name": "Acme", "role": "owner"}])
+    api.route("GET", "/api/billing/entitlement/me", _entitlement_body(personal_active=True))
+    api.route("POST", "/api/projects", {"id": "proj-pers", "name": "My Solver", "customer_id": None, "notebook_ids": []})
+    _route_project_repo(api, "proj-pers", "my-solver")
+
+    menus = []
+
+    def fake_select(message, options, *, flag=None, default=None):
+        menus.append({"message": message, "options": [o.value for o in options], "default": default})
+        return "2" if len(menus) == 1 else cli.PERSONAL_WORKSPACE
+
+    monkeypatch.setattr(cli.interactive, "select", fake_select)
+
+    result = runner.invoke(cli.app, ["start"], input=f"{folder}\nMy Solver\ny\n")
+
+    assert result.exit_code == 0, result.output
+    assert menus[1]["options"] == ["org-1", cli.PERSONAL_WORKSPACE]
+    assert menus[1]["default"] == "org-1"
+    assert api.body_for("POST", "/api/projects") == {"name": "My Solver"}
+    assert Config.load().org_id == "org-1"
+
+
+def test_start_folder_upload_backs_out_cleanly_from_workspace_menu(api, git_ops, tmp_path, at_a_terminal, monkeypatch):
+    folder = tmp_path / "solver"
+    folder.mkdir()
+    (folder / "main.py").write_text("print(1)\n")
+    api.route("GET", "/api/users/organizations", [{"id": "org-1", "business_name": "Acme", "role": "owner"}])
+
+    answers = iter(["2", None])
+    monkeypatch.setattr(cli.interactive, "select", lambda *a, **k: next(answers))
+
+    result = runner.invoke(cli.app, ["start"], input=f"{folder}\n")
+
+    assert result.exit_code == 0, result.output
+    assert not any(r.method == "POST" for r in api.requests)
+    assert git_ops["push_folder"] == []
+
+
 # ---------------------------------------------------------------------------
 # harumi repo
 # ---------------------------------------------------------------------------
