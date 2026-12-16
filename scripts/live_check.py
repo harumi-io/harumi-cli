@@ -195,6 +195,13 @@ TIERS: dict[str, tuple[str, str]] = {
     "dashboard widgets": (LOCAL, ""),
     "dashboard validate": (LOCAL, ""),
     "agent-skills install": (LOCAL, "run with --dry-run so it never writes real skill dirs"),
+    # -- packages -------------------------------------------------------------
+    "packages catalog": (READ, ""),
+    "packages list": (READ, ""),
+    "packages add": (CANARY, ""),
+    "packages rm": (CANARY, ""),
+    "packages set": (CANARY, ""),
+    "packages reset": (CANARY, ""),
 }
 
 
