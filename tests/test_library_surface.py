@@ -187,7 +187,7 @@ def test_two_clients_for_two_environments_each_use_their_own_login():
     production.list_projects()
 
     assert seen.seen[0][1] == "Bearer STAGING-TOKEN" and seen.seen[0][0] == "api-gcp.dev.harumi.io"
-    assert seen.seen[1][1] == "Bearer PROD-TOKEN" and seen.seen[1][0] == "api-gcp.harumi.io"
+    assert seen.seen[1][1] == "Bearer PROD-TOKEN" and seen.seen[1][0] == "api.harumi.io"
 
 
 def test_a_refreshed_session_is_saved_for_the_environment_that_refreshed_it():

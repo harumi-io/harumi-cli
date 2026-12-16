@@ -22,8 +22,8 @@ try:  # click 8.1 mixes stderr into the output unless told not to; 8.2 removed t
 except TypeError:
     runner = CliRunner()
 
-REQ = httpx.Request("GET", "https://api-gcp.harumi.io/api/users/profile")
-POST = httpx.Request("POST", "https://api-gcp.harumi.io/api/users/organizations")
+REQ = httpx.Request("GET", "https://api.harumi.io/api/users/profile")
+POST = httpx.Request("POST", "https://api.harumi.io/api/users/organizations")
 
 
 @pytest.fixture(autouse=True)
@@ -44,7 +44,7 @@ def reply(monkeypatch):
             raise r
         return r
 
-    monkeypatch.setattr(cli, "_get_client", lambda *a, **k: Client(api_url="https://api-gcp.harumi.io/api", transport=httpx.MockTransport(handler)))
+    monkeypatch.setattr(cli, "_get_client", lambda *a, **k: Client(api_url="https://api.harumi.io/api", transport=httpx.MockTransport(handler)))
 
     def go(response, *cmd):
         box["r"] = response
