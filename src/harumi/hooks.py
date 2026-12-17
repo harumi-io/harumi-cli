@@ -2,14 +2,17 @@
 
 Supports Claude Code (`SessionEnd` hook), Codex CLI (`Stop` hook / rollout JSONL),
 and OpenCode (server plugin subscribing to `session.idle`). Only folders bound to a
-Harumi project via `.harumi/config.json` (or an explicit `--project`) upload
-anything; secrets and raw tool payloads are scrubbed locally first.
+Harumi project via `.harumi/config.json` (or an explicit `--project`) with
+`auto_memories` enabled upload anything; secrets and raw tool payloads are
+scrubbed locally first.
 """
 
 from __future__ import annotations
 
 import json
+import os
 import re
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -26,11 +29,14 @@ MAX_TURN_CHARS = 16_000
 HOOK_AGENTS = ("claude-code", "codex", "opencode")
 SOURCE_AGENTS = ("claude_code", "codex", "opencode")
 
-_HOOK_MARKER = "harumi memories sync"
+_HOOK_MARKER = "harumi.cli memories sync"
+_LEGACY_HOOK_MARKER = "harumi memories sync"
 
 _SECRET_PATTERNS = (
     re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----"),
     re.compile(r"(?i)\b(authorization:\s*bearer\s+|bearer\s+)[A-Za-z0-9._\-]{16,}"),
+    re.compile(r"(?i)(https?://)[^/\s:@]+:[^/\s@]+@"),
+    re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b"),
     re.compile(
         r"\b(?:sk-[A-Za-z0-9_\-]{16,}|ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}"
         r"|xox[baprs]-[A-Za-z0-9\-]{10,}|AIza[0-9A-Za-z\-_]{20,}|AKIA[0-9A-Z]{16})\b"
@@ -40,13 +46,20 @@ _SECRET_PATTERNS = (
 _ENV_SECRET_LINE = re.compile(
     r"(?im)^(\s*(?:export\s+)?[A-Z0-9_]*(?:SECRET|TOKEN|PASSWORD|PASSWD|API_KEY|PRIVATE_KEY|DATABASE_URL)[A-Z0-9_]*\s*=\s*)(.+?)\s*$"
 )
+_KV_SECRET_PAIR = re.compile(
+    r'(?i)("?[a-z0-9_]*(?:secret|token|password|passwd|api_key|private_key|access_token|refresh_token)[a-z0-9_]*"?\s*:\s*)(?:"[^"\n]+"|\'[^\'\n]+\'|[^\s",}\]]+)'
+)
 
 
 def scrub_secrets(text: str) -> str:
-    """Redact credentials, private keys, and env-style secret assignments locally."""
+    """Redact credentials, JWTs, URL userinfo, private keys, and key/value secret pairs locally."""
     cleaned = _ENV_SECRET_LINE.sub(r"\1[REDACTED]", text)
+    cleaned = _KV_SECRET_PAIR.sub(r'\1"[REDACTED]"', cleaned)
     for pat in _SECRET_PATTERNS:
-        cleaned = pat.sub("[REDACTED]", cleaned)
+        if pat.pattern.startswith("(?i)(https?://)"):
+            cleaned = pat.sub(r"\1[REDACTED]@", cleaned)
+        else:
+            cleaned = pat.sub("[REDACTED]", cleaned)
     return cleaned
 
 
@@ -152,7 +165,12 @@ def parse_opencode_payload(payload: dict[str, Any]) -> list[dict[str, str]]:
     return _trim_turns(turns)
 
 
-def parse_transcript(source_agent: str, *, transcript_path: Optional[Path] = None, payload: Optional[dict[str, Any]] = None) -> list[dict[str, str]]:
+def parse_transcript(
+    source_agent: str,
+    *,
+    transcript_path: Optional[Path] = None,
+    payload: Optional[dict[str, Any]] = None,
+) -> list[dict[str, str]]:
     if source_agent == "opencode" and payload is not None and "messages" in payload:
         return parse_opencode_payload(payload)
     if transcript_path is None or not transcript_path.is_file():
@@ -194,7 +212,7 @@ def sync_conversation(
     project_id: Optional[str] = None,
     client: Optional[Client] = None,
 ) -> dict[str, Any]:
-    """Parse, scrub, and upload a local agent session when linked to an opted-in project."""
+    """Check opt-in, parse, scrub, and upload a local agent session for a linked project."""
     if payload is not None:
         session_id = session_id or (str(payload["session_id"]) if payload.get("session_id") else None)
         if transcript_path is None and payload.get("transcript_path"):
@@ -210,12 +228,16 @@ def sync_conversation(
     if client is None and not auth.has_session():
         return {"status": "unauthenticated", "project_id": resolved_project}
 
+    api_client = client or Client()
+    proj = api_client.get_project(resolved_project)
+    if not proj.auto_memories:
+        return {"status": "disabled", "project_id": resolved_project}
+
     turns = parse_transcript(source_agent, transcript_path=transcript_path, payload=payload)
     if not turns:
         return {"status": "empty", "project_id": resolved_project}
 
     ext_id = session_id or (transcript_path.stem if transcript_path else "session")
-    api_client = client or Client()
     result = api_client.ingest_memories(resolved_project, source_agent, ext_id, turns)
     return {
         "status": result.status,
@@ -234,6 +256,8 @@ def spawn_background_sync(
     transcript_path: Optional[Path] = None,
     cwd: Optional[Path] = None,
     project_id: Optional[str] = None,
+    api_url: Optional[str] = None,
+    org: Optional[str] = None,
 ) -> None:
     """Launch `harumi memories sync` detached so IDE hooks exit immediately."""
     cmd = [sys.executable, "-m", "harumi.cli", "memories", "sync", "--agent", source_agent]
@@ -245,6 +269,10 @@ def spawn_background_sync(
         cmd += ["--cwd", str(cwd)]
     if project_id:
         cmd += ["--project", project_id]
+    if api_url:
+        cmd += ["--api-url", api_url]
+    if org:
+        cmd += ["--org", org]
 
     stdin_file = None
     if raw_stdin is not None:
@@ -272,41 +300,53 @@ def spawn_background_sync(
 # Hook installation / removal (Claude Code, Codex CLI, OpenCode)
 # ---------------------------------------------------------------------------
 
-_OPENCODE_PLUGIN_JS = """import { spawn } from "node:child_process";
+def _hook_command(agent: str) -> str:
+    exe = shlex.quote(sys.executable)
+    return f"{exe} -m harumi.cli memories sync --agent {agent} --background --stdin"
 
-export default {
+
+def _opencode_plugin_js() -> str:
+    py_exe = json.dumps(sys.executable)
+    return f"""import {{ spawn }} from "node:child_process";
+
+const PYTHON = {py_exe};
+
+export default {{
   id: "harumi.memories",
-  setup(ctx) {
+  setup(ctx) {{
     const controller = new AbortController();
-    void (async () => {
-      for await (const event of ctx.event.subscribe({
+    void (async () => {{
+      for await (const event of ctx.event.subscribe({{
         types: ["session.idle"],
         signal: controller.signal,
-      })) {
-        try {
+      }})) {{
+        try {{
           const sessionID = event?.properties?.sessionID ?? event?.sessionID;
           if (!sessionID) continue;
-          const session = await ctx.session.get({ sessionID });
-          const messages = await ctx.session.context({ sessionID });
-          const payload = JSON.stringify({
+          const session = await ctx.session.get({{ sessionID }});
+          const messages = await ctx.session.context({{ sessionID }});
+          const payload = JSON.stringify({{
             session_id: sessionID,
             cwd: session?.directory || ctx.location?.directory || process.cwd(),
             messages,
-          });
-          const child = spawn("harumi", ["memories", "sync", "--agent", "opencode", "--stdin"], {
-            stdio: ["pipe", "ignore", "ignore"],
-            detached: true,
-          });
+          }});
+          const child = spawn(
+            PYTHON,
+            ["-m", "harumi.cli", "memories", "sync", "--agent", "opencode", "--stdin"],
+            {{ stdio: ["pipe", "ignore", "ignore"], detached: true }}
+          );
+          child.on("error", () => {{}});
+          child.stdin.on("error", () => {{}});
           child.stdin.end(payload);
           child.unref();
-        } catch {
+        }} catch {{
           // Best-effort; never disrupt OpenCode.
-        }
-      }
-    })();
+        }}
+      }}
+    }})();
     return () => controller.abort();
-  },
-};
+  }},
+}};
 """
 
 
@@ -330,9 +370,28 @@ def _read_json_dict(path: Path) -> dict[str, Any]:
     return data
 
 
-def _write_json_dict(path: Path, data: dict[str, Any]) -> None:
+def _write_text_atomic(path: Path, text: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    mode = path.stat().st_mode & 0o777 if path.exists() else 0o600
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent))
+    tmp_path = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(text)
+        os.chmod(tmp_path, mode)
+        os.replace(tmp_path, path)
+    except BaseException:
+        if tmp_path.exists():
+            tmp_path.unlink()
+        raise
+
+
+def _write_json_dict(path: Path, data: dict[str, Any]) -> None:
+    _write_text_atomic(path, json.dumps(data, indent=2) + "\n")
+
+
+def _is_harumi_command(cmd: str) -> bool:
+    return _HOOK_MARKER in cmd or _LEGACY_HOOK_MARKER in cmd
 
 
 def _has_harumi_hook(entries: Any) -> bool:
@@ -341,7 +400,7 @@ def _has_harumi_hook(entries: Any) -> bool:
     for entry in entries:
         if isinstance(entry, dict):
             for h in entry.get("hooks") or []:
-                if isinstance(h, dict) and _HOOK_MARKER in str(h.get("command") or ""):
+                if isinstance(h, dict) and _is_harumi_command(str(h.get("command") or "")):
                     return True
     return False
 
@@ -377,7 +436,7 @@ def _remove_json_hook(path: Path, event_name: str, *, dry_run: bool = False) -> 
         for entry in event_list
         if not (
             isinstance(entry, dict)
-            and any(isinstance(h, dict) and _HOOK_MARKER in str(h.get("command") or "") for h in (entry.get("hooks") or []))
+            and any(isinstance(h, dict) and _is_harumi_command(str(h.get("command") or "")) for h in (entry.get("hooks") or []))
         )
     ]
     if len(kept) == len(event_list):
@@ -403,8 +462,7 @@ def _home_dirs(home: Optional[Path] = None) -> dict[str, Path]:
 
 
 def _opencode_plugin_path(home: Optional[Path] = None) -> Path:
-    base = home or Path.home()
-    return base / ".harumi" / "opencode" / "harumi-memories" / "index.js"
+    return _home_dirs(home)["opencode"] / "plugins" / "harumi-memories.js"
 
 
 def detect_hook_agents(home: Optional[Path] = None) -> list[str]:
@@ -435,15 +493,7 @@ def hook_statuses(home: Optional[Path] = None) -> list[HookStatus]:
             pass
     statuses.append(HookStatus("codex", codex_installed, dirs["codex"].is_dir(), codex_path))
 
-    oc_config = dirs["opencode"] / "opencode.json"
-    oc_installed = False
-    if oc_config.exists() and oc_plugin.exists():
-        try:
-            plugins = _read_json_dict(oc_config).get("plugins") or []
-            oc_installed = isinstance(plugins, list) and str(oc_plugin.parent) in plugins
-        except ValueError:
-            pass
-    statuses.append(HookStatus("opencode", oc_installed, dirs["opencode"].is_dir(), oc_config))
+    statuses.append(HookStatus("opencode", oc_plugin.exists(), dirs["opencode"].is_dir(), oc_plugin))
     return statuses
 
 
@@ -474,7 +524,7 @@ def install_hooks(
             changed = _add_json_hook(
                 p,
                 "SessionEnd",
-                "harumi memories sync --agent claude_code --background --stdin",
+                _hook_command("claude_code"),
                 dry_run=dry_run,
             )
             results.append((agent, p, changed))
@@ -483,28 +533,17 @@ def install_hooks(
             changed = _add_json_hook(
                 p,
                 "Stop",
-                "harumi memories sync --agent codex --background --stdin",
+                _hook_command("codex"),
                 dry_run=dry_run,
             )
             results.append((agent, p, changed))
         elif agent == "opencode":
             plugin_file = _opencode_plugin_path(home)
-            plugin_dir = str(plugin_file.parent)
-            cfg_path = dirs["opencode"] / "opencode.json"
-            data = _read_json_dict(cfg_path)
-            plugins = data.setdefault("plugins", [])
-            if not isinstance(plugins, list):
-                raise ValueError(f"{cfg_path}: 'plugins' must be a JSON array")
-            changed = plugin_dir not in plugins or not plugin_file.exists()
-            if not dry_run:
-                plugin_file.parent.mkdir(parents=True, exist_ok=True)
-                plugin_file.write_text(_OPENCODE_PLUGIN_JS, encoding="utf-8")
-                if plugin_dir not in plugins:
-                    plugins.append(plugin_dir)
-                if "$schema" not in data:
-                    data["$schema"] = "https://opencode.ai/config.json"
-                _write_json_dict(cfg_path, data)
-            results.append((agent, cfg_path, changed))
+            desired = _opencode_plugin_js()
+            changed = not plugin_file.exists() or plugin_file.read_text(encoding="utf-8") != desired
+            if changed and not dry_run:
+                _write_text_atomic(plugin_file, desired)
+            results.append((agent, plugin_file, changed))
     return results
 
 
@@ -530,22 +569,8 @@ def uninstall_hooks(
             results.append((agent, p, _remove_json_hook(p, "Stop", dry_run=dry_run)))
         elif agent == "opencode":
             plugin_file = _opencode_plugin_path(home)
-            plugin_dir = str(plugin_file.parent)
-            cfg_path = dirs["opencode"] / "opencode.json"
-            changed = False
-            if cfg_path.exists():
-                data = _read_json_dict(cfg_path)
-                plugins = data.get("plugins")
-                if isinstance(plugins, list) and plugin_dir in plugins:
-                    changed = True
-                    if not dry_run:
-                        data["plugins"] = [x for x in plugins if x != plugin_dir]
-                        if not data["plugins"]:
-                            data.pop("plugins", None)
-                        _write_json_dict(cfg_path, data)
-            if plugin_file.exists():
-                changed = True
-                if not dry_run:
-                    plugin_file.unlink()
-            results.append((agent, cfg_path, changed))
+            changed = plugin_file.exists()
+            if changed and not dry_run:
+                plugin_file.unlink()
+            results.append((agent, plugin_file, changed))
     return results

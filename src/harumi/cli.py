@@ -6861,6 +6861,8 @@ def memories_sync(
             transcript_path=transcript,
             cwd=cwd,
             project_id=project,
+            api_url=api_url,
+            org=org,
         )
         if as_json:
             _emit_json({"status": "queued"})

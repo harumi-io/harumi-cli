@@ -11,7 +11,7 @@ import pytest
 from typer.testing import CliRunner
 
 from harumi import cli, config, hooks
-from harumi.models import ConversationIngestResult
+from harumi.models import ConversationIngestResult, Project
 
 
 @pytest.fixture(autouse=True)
@@ -22,17 +22,24 @@ def no_network(monkeypatch):
     monkeypatch.setattr(httpx.HTTPTransport, "handle_request", refuse)
 
 
-def test_scrub_secrets_redacts_env_lines_keys_and_bearer_tokens():
+def test_scrub_secrets_redacts_env_lines_jwts_urls_and_tokens():
     text = (
         "OPENAI_API_KEY=sk-1234567890abcdef1234\n"
         "Authorization: Bearer abcdef1234567890abcd\n"
+        '{"access_token": "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ1MSJ9.sig12345678"}\n'
+        "https://user:gitea_secret_token_99@git.harumi.io/org/repo.git\n"
+        "password: supersecretvalue\n"
         "-----BEGIN RSA PRIVATE KEY-----\nMIIE...\n-----END RSA PRIVATE KEY-----\n"
         "Kept normal constraint: depot cutoff is 18:00."
     )
     cleaned = hooks.scrub_secrets(text)
     assert "sk-1234567890abcdef1234" not in cleaned
     assert "abcdef1234567890abcd" not in cleaned
+    assert "eyJhbGciOiJIUzI1NiJ9" not in cleaned
+    assert "gitea_secret_token_99" not in cleaned
+    assert "supersecretvalue" not in cleaned
     assert "MIIE..." not in cleaned
+    assert "https://[REDACTED]@git.harumi.io/org/repo.git" in cleaned
     assert "depot cutoff is 18:00." in cleaned
 
 
@@ -101,7 +108,30 @@ def test_sync_skips_unlinked_directory_without_network(tmp_path: Path):
     assert res["status"] == "unlinked"
 
 
-def test_sync_uploads_for_linked_project(tmp_path: Path):
+def test_sync_skips_upload_when_project_auto_memories_is_disabled(tmp_path: Path):
+    (tmp_path / ".harumi").mkdir()
+    (tmp_path / ".harumi" / "config.json").write_text(
+        json.dumps({"project_id": "proj-off"}), encoding="utf-8"
+    )
+    transcript = tmp_path / "chat.jsonl"
+    transcript.write_text(
+        json.dumps({"type": "user", "message": {"role": "user", "content": "Private local chat"}}),
+        encoding="utf-8",
+    )
+
+    client = MagicMock()
+    client.get_project.return_value = Project(id="proj-off", name="Off", auto_memories=False)
+
+    res = hooks.sync_conversation(
+        source_agent="claude_code",
+        payload={"session_id": "sess-off", "transcript_path": str(transcript), "cwd": str(tmp_path)},
+        client=client,
+    )
+    assert res == {"status": "disabled", "project_id": "proj-off"}
+    client.ingest_memories.assert_not_called()
+
+
+def test_sync_uploads_for_linked_opted_in_project(tmp_path: Path):
     (tmp_path / ".harumi").mkdir()
     (tmp_path / ".harumi" / "config.json").write_text(
         json.dumps({"project_id": "proj-123"}), encoding="utf-8"
@@ -113,6 +143,7 @@ def test_sync_uploads_for_linked_project(tmp_path: Path):
     )
 
     client = MagicMock()
+    client.get_project.return_value = Project(id="proj-123", name="On", auto_memories=True)
     client.ingest_memories.return_value = ConversationIngestResult(status="ingested", created=1)
 
     res = hooks.sync_conversation(
@@ -130,18 +161,35 @@ def test_sync_uploads_for_linked_project(tmp_path: Path):
     )
 
 
+def test_spawn_background_sync_forwards_api_url_and_org(monkeypatch):
+    captured = {}
+
+    def fake_popen(cmd, **kwargs):
+        captured["cmd"] = cmd
+        return MagicMock()
+
+    monkeypatch.setattr(hooks.subprocess, "Popen", fake_popen)
+    hooks.spawn_background_sync(
+        source_agent="claude_code",
+        raw_stdin='{"session_id":"s1"}',
+        api_url="http://localhost:8000",
+        org="org-9",
+    )
+    assert "--api-url" in captured["cmd"]
+    assert "http://localhost:8000" in captured["cmd"]
+    assert "--org" in captured["cmd"]
+    assert "org-9" in captured["cmd"]
+
+
 def test_install_and_uninstall_hooks_preserve_existing_config(tmp_path: Path):
     (tmp_path / ".claude").mkdir()
-    (tmp_path / ".claude" / "settings.json").write_text(
+    settings_path = tmp_path / ".claude" / "settings.json"
+    settings_path.write_text(
         json.dumps({"theme": "dark", "hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": []}]}}),
         encoding="utf-8",
     )
     (tmp_path / ".codex").mkdir()
     (tmp_path / ".config" / "opencode").mkdir(parents=True)
-    (tmp_path / ".config" / "opencode" / "opencode.json").write_text(
-        json.dumps({"model": "anthropic/claude-sonnet-4-5", "plugins": ["./local-plugin"]}),
-        encoding="utf-8",
-    )
 
     installed = hooks.install_hooks(home=tmp_path)
     assert len(installed) == 3
@@ -151,15 +199,16 @@ def test_install_and_uninstall_hooks_preserve_existing_config(tmp_path: Path):
     second = hooks.install_hooks(home=tmp_path)
     assert all(not changed for _, _, changed in second)
 
-    claude_cfg = json.loads((tmp_path / ".claude" / "settings.json").read_text())
+    claude_cfg = json.loads(settings_path.read_text())
     assert claude_cfg["theme"] == "dark"
     assert "PreToolUse" in claude_cfg["hooks"]
     assert len(claude_cfg["hooks"]["SessionEnd"]) == 1
 
-    oc_cfg = json.loads((tmp_path / ".config" / "opencode" / "opencode.json").read_text())
-    assert oc_cfg["model"] == "anthropic/claude-sonnet-4-5"
-    assert "./local-plugin" in oc_cfg["plugins"]
-    assert any("harumi-memories" in p for p in oc_cfg["plugins"])
+    oc_plugin = tmp_path / ".config" / "opencode" / "plugins" / "harumi-memories.js"
+    assert oc_plugin.exists()
+    plugin_src = oc_plugin.read_text()
+    assert 'child.on("error"' in plugin_src
+    assert 'child.stdin.on("error"' in plugin_src
 
     statuses = {s.agent: s for s in hooks.hook_statuses(home=tmp_path)}
     assert statuses["claude-code"].installed
