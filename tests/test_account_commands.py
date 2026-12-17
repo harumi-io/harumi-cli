@@ -202,6 +202,19 @@ def test_custom_and_multi_roles_resolve_to_role_ids(api):
     assert sum(1 for c in api.calls if c.startswith("PUT")) == puts_before
 
 
+def test_role_escape_sequences_are_stripped_from_terminal_output(api):
+    api.roles.append({"id": "r-esc", "name": "Ops\x1b]8;;https://evil\x1b\\Lead", "permissions": [], "member_count": 0})
+    api.members[1]["roles"] = [{"id": "r-esc", "name": "Ops\x1b]8;;https://evil\x1b\\Lead"}]
+
+    res_invite = runner.invoke(cli.app, ["org", "invite", "zeta", "--email", "e@example.com", "--role", "r-esc"])
+    assert res_invite.exit_code == 0, res_invite.output
+    assert "\x1b" not in res_invite.output
+
+    res_role = runner.invoke(cli.app, ["org", "role", "zeta", "bo@example.com", "--role", "r-esc"])
+    assert res_role.exit_code == 0, res_role.output
+    assert "\x1b" not in res_role.output
+
+
 def test_removing_a_member_names_them_in_the_question(api, monkeypatch):
     monkeypatch.setattr(interactive, "is_interactive", lambda *a, **k: True)
     out = plain(runner.invoke(cli.app, ["org", "rm-member", "zeta", "22222222"], input="n\n").output)

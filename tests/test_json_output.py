@@ -198,6 +198,7 @@ def test_ids_are_whole_and_text_is_exactly_as_stored(api):
     assert run["id"] == RUN2 and run["git_branch"] == "feat/[x]"
     assert j(api, "projects", "list")[0]["name"] == "Demo [x]"
     assert j(api, "org", "list")[0]["name"] == "Acme [Labs]"
+    assert j(api, "org", "members", ORG)[0]["roles"] == []
 
 
 def test_secrets_list_never_includes_a_value(api):

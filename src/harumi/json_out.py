@@ -150,8 +150,7 @@ def invitation(i: Any) -> dict:
 
 def member(m: Any) -> dict:
     record = _pick(m, MEMBER)
-    if getattr(m, "roles", None):
-        record["roles"] = [{"id": r.id, "name": r.name} for r in m.roles]
+    record["roles"] = [{"id": r.id, "name": r.name} for r in (getattr(m, "roles", None) or [])]
     return record
 
 

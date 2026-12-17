@@ -6793,15 +6793,15 @@ def _resolve_org_roles(client: Client, org_id: str, requested: list[str]) -> tup
         if role_obj.id not in seen_ids:
             seen_ids.add(role_obj.id)
             matched.append(role_obj)
-    return None, [r.id for r in matched], ", ".join(r.name for r in matched)
+    return None, [r.id for r in matched], _printable(", ".join(r.name for r in matched))
 
 
 def _member_role_label(m) -> str:
     if getattr(m, "is_owner", False) or m.role == "owner":
         return "owner"
     if getattr(m, "roles", None):
-        return ", ".join(r.name for r in m.roles)
-    return m.role
+        return _printable(", ".join(r.name for r in m.roles))
+    return _printable(m.role)
 
 
 _DESTRUCTIVE_MIN_PREFIX = 8  # a first UUID group: enough that a slip or a stray "9" names nothing

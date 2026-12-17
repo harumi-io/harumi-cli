@@ -576,8 +576,8 @@ harumi org use [ORG | --personal]
 - **`create`**: `POST /users/organizations` with `{business_name}`.
 - **`rename`**: `PATCH /users/organizations/{id}` with `{business_name}`.
 - **`rm`**: `DELETE /users/organizations/{id}`; asks you to type the organization's name unless `--yes` (see [Confirmations](#confirmations---yes)). **Permanent**: unlike projects, an organization is not soft-deleted (harumi-api purges its projects at once and cancels its subscription), so this is the one delete here with no way back. The question names the organization and what goes with it. If it was the workspace you were working in, the saved choice is cleared and you are back in your personal workspace. Only the owner can delete it; a 403 `mfa_required` (the organization requires a fresh authenticator code) is reported as "do this in the web app", as the CLI cannot ask for one.
-- **`members`**: `GET /users/organizations/{id}/users`; a table of name, email, role(s) (`(invited)` while pending) and the first 8 characters of the user id.
-- **`roles`**: `GET /users/organizations/{id}/roles`; lists the organization's roles (built-in presets and custom roles), member counts, and permissions.
+- **`members`**: `GET /users/organizations/{id}/users`; a table of name, email, role(s) (`(invited)` while pending) and the first 8 characters of the user id. `--json` prints `{user_id, email, first_name, last_name, role, pending, roles}` (`roles` is always a list of `{id, name}`).
+- **`roles`**: `GET /users/organizations/{id}/roles`; lists the organization's roles (built-in presets and custom roles), member counts, and permissions. `--json` prints `{id, name, description, color, position, is_everyone, is_administrator, is_default, system_preset, permissions, member_count}`.
 - **`invite`**: `POST /users/organizations/{id}/users` with `{email, role}` (for a single built-in preset) or `{email, role_ids}` (when naming custom roles or multiple `--role` flags).
 - **`role`**: `PUT /users/organizations/{id}/users/{user_id}` with `{role}` or `{role_ids}`.
 - **`rm-member`**: `DELETE /users/organizations/{id}/users/{user_id}`, prompting for confirmation unless `--yes`.
@@ -591,7 +591,7 @@ harumi org use [ORG | --personal]
 
 A table printed for a person never rewrites what is stored: `[red]` in a branch or project name is shown as typed (Rich would have taken it for a colour), and control characters are removed.
 
-Every command that reads data takes `--json`: `projects list|get`, `runs list|get`, `files ls`, `share list|get`, `datasources list|get`, `schedules list|get`, `secrets list`, `memories list`, `org list|members`, `specs`, `examples`, `usage`, `whoami`, and `compare`. `run --json` is below.
+Every command that reads data takes `--json`: `projects list|get`, `runs list|get`, `files ls`, `share list|get`, `datasources list|get`, `schedules list|get`, `secrets list`, `memories list`, `org list|members|roles`, `specs`, `examples`, `usage`, `whoami`, and `compare`. `run --json` is below.
 
 ```bash
 harumi run --watch --json | jq -e '.succeeded'      # exit 1 if the run failed or the JSON says it did not succeed
