@@ -44,9 +44,9 @@ Get the live, in-code reference with `harumi dashboard widgets` (add `--type met
 | `gantt-chart` | `tasks_key` | `resource_key`, `label_key`, `start_key`, `end_key`, `duration_key`, `color_key`, `colors`, `time_unit` |
 | `timeline` | `items_key` | `resource_key`, `label_key`, `start_key`, `end_key`, `duration_key`, `color_key`, `colors`, `id_key`, `regions_key`, `region_start_key`, `region_end_key`, `region_label_key`, `region_resource_key`, `time_unit` |
 | `map` | `points_key` and/or `routes_key` (at least one) | `lat_key`, `lng_key`, `label_key`, `id_key`, `color_key`, `route_path_key`, `route_color_key`, `tile_url`, `attribution` |
-| `custom` | `source` | `height`, `chrome` (`none` \| `card`), `capabilities` (`["inputs", "run"]`), `props` |
-| `input-slider` / `input-number` / `input-select` / `input-toggle` / `input-text` / `input-date` / `input-file` | `input` | `min`, `max`, `step`, `options`, `accept` (matching `[[inputs]]` in `harumi.toml`) |
-| `run-button` | — | `label`, `kernel` |
+| `custom` | `source` | `height`, `width` (`half` \| `full`), `chrome` (`none` \| `card`), `capabilities` (`["inputs", "run"]`), `props` |
+| `input-slider` / `input-number` / `input-select` / `input-toggle` / `input-text` / `input-date` / `input-file` | `input` | — (label, bounds, options, accept, and default come from the matching `[[inputs]]` entry in `harumi.toml`) |
+| `run-button` | — | `label`, `confirm` |
 
 `gantt-chart` is deprecated in favor of `timeline`, and `line-chart`/`bar-chart` are retired aliases of `chart` (`variant = "line"` / `"bar"`) — all still render so a spec written before they were replaced keeps working; write new widgets against `chart`/`timeline` instead. `harumi dashboard validate` reads a `line-chart`/`bar-chart` as the `chart` it means, so it validates clean.
 
