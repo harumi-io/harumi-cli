@@ -64,6 +64,8 @@ class Api:
             return httpx.Response(200, json=[{"id": ORG, "business_name": "Acme [Labs]", "role": "owner"}])
         if p.endswith(f"/organizations/{ORG}/users"):
             return httpx.Response(200, json=[{"user_id": USER, "role": "owner", "email": "ana@example.com", "first_name": "Ana", "pending": False}])
+        if p.endswith(f"/organizations/{ORG}/roles"):
+            return httpx.Response(200, json=[{"id": "r1", "name": "Ops Lead", "permissions": ["projects:read"], "member_count": 1}])
         if p.endswith("/sandbox/specs"):
             return httpx.Response(200, json=[{"name": "or_python_small", "display_name": "Small", "language": "python", "description": "d",
                                               "size": {"name": "s", "cpu": 1.0, "memory": "2Gi", "gpu": False}, "subscription_required": False}])
@@ -132,6 +134,7 @@ COMMANDS = [
     ["memories", "list"],
     ["org", "list"],
     ["org", "members", ORG],
+    ["org", "roles", ORG],
     ["specs"],
     ["examples"],
     ["usage"],

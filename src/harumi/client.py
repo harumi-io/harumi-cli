@@ -49,6 +49,7 @@ from harumi.models import (
     Organization,
     OrganizationInvitation,
     OrganizationMember,
+    OrganizationRole,
     Project,
     ProjectExecuteResponse,
     ProjectFileList,
@@ -1020,25 +1021,55 @@ class Client:
         response = self.api.request("GET", f"/users/organizations/{organization_id}/users")
         return [OrganizationMember.model_validate(m) for m in response.json()]
 
-    def invite_organization_member(self, organization_id: str, email: str, role: str) -> None:
+    def list_organization_roles(self, organization_id: str) -> list[OrganizationRole]:
+        response = self.api.request("GET", f"/users/organizations/{organization_id}/roles")
+        return [OrganizationRole.model_validate(r) for r in response.json()]
+
+    def invite_organization_member(
+        self,
+        organization_id: str,
+        email: str,
+        role: Optional[str] = None,
+        *,
+        role_ids: Optional[list[str]] = None,
+    ) -> None:
         """Invite an email, whether or not it has an account.
 
         The API answers 202 with an empty body on purpose: the answer never says
         whether the address has an account, so there is nothing to parse.
         """
+        payload: dict[str, Any] = {"email": email}
+        if role_ids is not None:
+            payload["role_ids"] = role_ids
+        elif role is not None:
+            payload["role"] = role
+        else:
+            raise ValueError("Either role or role_ids must be provided")
         self.api.request(
             "POST",
             f"/users/organizations/{organization_id}/users",
-            json={"email": email, "role": role},
+            json=payload,
         )
 
     def update_organization_member_role(
-        self, organization_id: str, user_id: str, role: str
+        self,
+        organization_id: str,
+        user_id: str,
+        role: Optional[str] = None,
+        *,
+        role_ids: Optional[list[str]] = None,
     ) -> OrganizationMember:
+        payload: dict[str, Any] = {}
+        if role_ids is not None:
+            payload["role_ids"] = role_ids
+        elif role is not None:
+            payload["role"] = role
+        else:
+            raise ValueError("Either role or role_ids must be provided")
         response = self.api.request(
             "PUT",
             f"/users/organizations/{organization_id}/users/{user_id}",
-            json={"role": role},
+            json=payload,
         )
         return OrganizationMember.model_validate(response.json())
 

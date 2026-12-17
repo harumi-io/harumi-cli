@@ -29,7 +29,7 @@
     harumi secrets list|set|rm [--project <id>]
     harumi memories list|add|edit|rm [--project <id>]
     harumi issues list|view|create|edit|move|close|reopen|comment [--project <id>]
-    harumi org list|create|rename|use|rm|members|invite|role|rm-member|leave
+    harumi org list|create|rename|use|rm|members|roles|invite|role|rm-member|leave
     harumi org invitations [accept|decline]
 
 Names removed in 1.0.0 (`push`, `repo`, `outputs`, `projects create`, `config
@@ -6748,23 +6748,60 @@ app.add_typer(org_app, name="org")
 org_app.command("use")(org_use)
 
 
-_ORG_ROLES = ("admin", "member", "viewer")  # "owner" is the creator's alone; see `_check_org_role`
+_ORG_ROLES = ("admin", "member", "viewer")  # "owner" is the creator's alone; see `_resolve_org_roles`
 
 
-def _check_org_role(role: str) -> str:
-    """The role to send: lower-cased, and one the server will take, or a refusal before any request."""
-    wanted = role.strip().lower()
-    if wanted == "owner":
-        _fail(
-            "The owner role can't be given: an organization has one owner, the person who created it. "
-            "Transfer ownership from the organization's settings in the web app."
-        )
-    if wanted in _ORG_ROLES:
-        return wanted
-    close = difflib.get_close_matches(wanted, _ORG_ROLES, n=1, cutoff=0.5)
-    hint = f" Did you mean {close[0]}?" if close else ""
-    _fail(f"Unknown role {escape(repr(role))}.{hint} Use one of: {', '.join(_ORG_ROLES)}.")
-    return wanted
+def _resolve_org_roles(client: Client, org_id: str, requested: list[str]) -> tuple[Optional[str], Optional[list[str]], str]:
+    """Turn requested `--role` values into `(legacy_role, role_ids, display_label)`.
+
+    A single built-in preset (`admin`, `member`, `viewer`) stays on the legacy `role`
+    field with no extra request. Multiple roles or custom role names/ids are resolved
+    against `GET /users/organizations/{org_id}/roles` into `role_ids`.
+    """
+    cleaned = [r.strip() for r in requested if r.strip()]
+    if not cleaned:
+        _fail("Pass at least one role with [bold]--role[/bold]. See them with [bold]harumi org roles[/bold].")
+    for raw in cleaned:
+        if raw.lower() == "owner":
+            _fail(
+                "The owner role can't be given: an organization has one owner, the person who created it. "
+                "Transfer ownership from the organization's settings in the web app."
+            )
+    if len(cleaned) == 1 and cleaned[0].lower() in _ORG_ROLES:
+        wanted = cleaned[0].lower()
+        return wanted, None, wanted
+
+    available = [r for r in client.list_organization_roles(org_id) if not r.is_everyone]
+    matched = []
+    seen_ids: set[str] = set()
+    for raw in cleaned:
+        low = raw.lower()
+        if low in ("@everyone", "everyone"):
+            _fail("The @everyone role applies to every member automatically and can't be assigned manually.")
+        by_name = [r for r in available if r.name.lower() == low]
+        candidates = by_name or [r for r in available if r.id.lower().startswith(low)]
+        if len(candidates) == 1:
+            role_obj = candidates[0]
+        elif len(candidates) > 1:
+            names = ", ".join(f"{_printable(r.name)} ({r.id[:8]})" for r in candidates)
+            _fail(f"'{escape(raw)}' matches more than one role: {escape(names)}. Use more of the id.")
+        else:
+            known = ", ".join(_printable(r.name) for r in available)
+            close = difflib.get_close_matches(low, [r.name.lower() for r in available], n=1, cutoff=0.5)
+            hint = f" Did you mean {escape(next(r.name for r in available if r.name.lower() == close[0]))}?" if close else ""
+            _fail(f"Unknown role {escape(repr(raw))}.{hint} Available roles: {escape(known) or 'none'}.")
+        if role_obj.id not in seen_ids:
+            seen_ids.add(role_obj.id)
+            matched.append(role_obj)
+    return None, [r.id for r in matched], ", ".join(r.name for r in matched)
+
+
+def _member_role_label(m) -> str:
+    if getattr(m, "is_owner", False) or m.role == "owner":
+        return "owner"
+    if getattr(m, "roles", None):
+        return ", ".join(r.name for r in m.roles)
+    return m.role
 
 
 _DESTRUCTIVE_MIN_PREFIX = 8  # a first UUID group: enough that a slip or a stray "9" names nothing
@@ -6842,12 +6879,12 @@ def _member_choice(client: Client, org_id: str, typed: Optional[str], action: st
     members = client.list_organization_members(org_id)
     if typed is not None:
         return _find_member(members, typed, min_prefix=_DESTRUCTIVE_MIN_PREFIX if destructive else 1)
-    changeable = [m for m in members if m.role != "owner"]  # the owner can be neither demoted nor removed
+    changeable = [m for m in members if not getattr(m, "is_owner", False) and m.role != "owner"]  # the owner can be neither demoted nor removed
     if not changeable:
         _fail("There is nobody else in this organization.")
     picked = interactive.select(
         f"Which member do you want to {action}?",
-        [interactive.Option(_member_label(m), str(m.user_id), hint=f"{m.role}{', invited' if m.pending else ''}  {str(m.user_id)[:8]}") for m in changeable],
+        [interactive.Option(_member_label(m), str(m.user_id), hint=f"{_member_role_label(m)}{', invited' if m.pending else ''}  {str(m.user_id)[:8]}") for m in changeable],
         flag="the MEMBER argument",
     )
     if picked is None:
@@ -6975,11 +7012,54 @@ def org_members(
         table.add_row(
             _cell(full or ""),
             _cell(m.email or ""),
-            _cell(m.role + (" (invited)" if m.pending else "")),
+            _cell(_member_role_label(m) + (" (invited)" if m.pending else "")),
             _cell(str(m.user_id)[:8]),
         )
     console.print(table)
     console.print(f"[dim]{escape(_printable(name))}. Change a role or remove someone by email or id.[/dim]")
+
+
+@org_app.command("roles")
+@_handle_errors
+def org_roles(
+    organization: Optional[str] = _ORG_ARG,
+    as_json: bool = _JSON,
+    api_url: Optional[str] = _API_URL,
+) -> None:
+    """List an organization's roles."""
+    client = _get_client(api_url=api_url)
+    if as_json and organization is None and not Config.load().org_id:
+        _fail("Pass the organization: [bold]harumi org roles <name> --json[/bold]. See yours with [bold]harumi org list[/bold].")
+    org_id, name = _org_choice(client, organization, "list the roles of")
+    roles = client.list_organization_roles(org_id)
+    if as_json:
+        _emit_json([json_out.organization_role(r) for r in roles])
+        return
+    if not roles:
+        console.print("No roles found.")
+        return
+
+    table = Table("role", "type", "members", "permissions", "id")
+    table.columns[4].no_wrap = True
+    for r in roles:
+        if r.is_everyone:
+            kind = "everyone"
+        elif r.is_administrator:
+            kind = "admin"
+        elif r.system_preset:
+            kind = "preset"
+        else:
+            kind = "custom"
+        perms = "all" if r.is_administrator else str(len(r.permissions))
+        table.add_row(
+            _cell(r.name + (" (default)" if r.is_default else "")),
+            _cell(kind),
+            _cell(r.member_count),
+            _cell(perms),
+            _cell(r.id[:8]),
+        )
+    console.print(table)
+    console.print(f"[dim]{escape(_printable(name))}. Assign roles with [bold]harumi org invite[/bold] or [bold]harumi org role[/bold].[/dim]")
 
 
 @org_app.command("invite")
@@ -6987,16 +7067,22 @@ def org_members(
 def org_invite(
     organization: str = typer.Argument(..., help="Organization name, or the start of its id."),
     email: str = typer.Option(..., "--email", help="Email of the person to invite."),
-    role: str = typer.Option("member", "--role", help="admin | member | viewer", autocompletion=_completing(_ORG_ROLES)),
+    role: list[str] = typer.Option(["member"], "--role", help="Role name or id (repeat for multiple; defaults to member).", autocompletion=_completing(_ORG_ROLES)),
     api_url: Optional[str] = _API_URL,
 ) -> None:
     """Invite a member to an organization."""
-    role = _check_org_role(role)
+    for raw in role:
+        if raw.strip().lower() == "owner":
+            _fail(
+                "The owner role can't be given: an organization has one owner, the person who created it. "
+                "Transfer ownership from the organization's settings in the web app."
+            )
     client = _get_client(api_url=api_url)
     org_id, _ = _org_choice(client, organization, "invite someone to")
-    client.invite_organization_member(org_id, email, role)
+    legacy_role, role_ids, label = _resolve_org_roles(client, org_id, role)
+    client.invite_organization_member(org_id, email, legacy_role, role_ids=role_ids)
     console.print(
-        f"[bold green]Invited[/bold green] {escape(email)} as [bold]{role}[/bold]. "
+        f"[bold green]Invited[/bold green] {escape(email)} as [bold]{escape(label)}[/bold]. "
         "[dim]They get an email to join, and can create an account first if they need one.[/dim]"
     )
 
@@ -7006,17 +7092,23 @@ def org_invite(
 def org_role(
     organization: str = typer.Argument(..., help="Organization name, or the start of its id."),
     member: Optional[str] = typer.Argument(None, help="Member's email, or the start of their id. Pick from a list if omitted."),
-    role: str = typer.Option(..., "--role", help="admin | member | viewer", autocompletion=_completing(_ORG_ROLES)),
+    role: list[str] = typer.Option(..., "--role", help="Role name or id (repeat for multiple).", autocompletion=_completing(_ORG_ROLES)),
     api_url: Optional[str] = _API_URL,
 ) -> None:
-    """Change a member's role."""
-    role = _check_org_role(role)
+    """Change a member's role(s)."""
+    for raw in role:
+        if raw.strip().lower() == "owner":
+            _fail(
+                "The owner role can't be given: an organization has one owner, the person who created it. "
+                "Transfer ownership from the organization's settings in the web app."
+            )
     client = _get_client(api_url=api_url)
     org_id, _ = _org_choice(client, organization, "change a member of")
+    legacy_role, role_ids, _ = _resolve_org_roles(client, org_id, role)
     target = _member_choice(client, org_id, member, "change")
     with _pointing_to("harumi org members"):
-        updated = client.update_organization_member_role(org_id, str(target.user_id), role)
-    console.print(f"[bold green]Updated[/bold green] {escape(_member_label(target))} to [bold]{updated.role}[/bold].")
+        updated = client.update_organization_member_role(org_id, str(target.user_id), legacy_role, role_ids=role_ids)
+    console.print(f"[bold green]Updated[/bold green] {escape(_member_label(target))} to [bold]{escape(_member_role_label(updated))}[/bold].")
 
 
 @org_app.command("rm-member")

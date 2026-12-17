@@ -91,6 +91,7 @@ TIERS: dict[str, tuple[str, str]] = {
     # -- organizations --------------------------------------------------------
     "org list": (READ, ""),
     "org members": (READ, ""),
+    "org roles": (READ, ""),
     "org create": (MANUAL, "creates a real, billable organization"),
     "org rm": (MANUAL, "destroys a real organization and everything in it"),
     "org use": (LOCAL, "writes only the throwaway HARUMI_HOME config"),
@@ -242,6 +243,7 @@ PLAN: tuple[Step, ...] = (
     Step("org list"),
     # Skipped automatically for a personal-workspace session, where {org} is empty.
     Step("org members", ("{org}",)),
+    Step("org roles", ("{org}",)),
     Step("projects list"),
     Step("projects trash"),
     Step("dashboard widgets"),
