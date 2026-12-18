@@ -87,7 +87,7 @@ There is no `env` command (a hidden stub points at `harumi login`). Two environm
 
 | Env | API | Gitea | Access |
 |---|---|---|---|
-| `production` (default) | `https://api-gcp.harumi.io/api` | `https://git-gcp.harumi.io` | public |
+| `production` (default) | `https://api.harumi.io/api` | `https://git.harumi.io` | public |
 | `staging` | `https://api-gcp.dev.harumi.io/api` | `https://git-gcp.dev.harumi.io` | internal, behind Google IAP |
 
 - **Choosing one:** Harumi staff pick at `harumi login` (see above); the choice is saved in `~/.harumi/config.json`. To switch, run `harumi login` and pick the other one.
