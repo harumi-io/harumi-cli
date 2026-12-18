@@ -2407,8 +2407,8 @@ def packages_rm(
     current = client.get_project_packages(project_id, ref=branch)
     drop = {_canonical_pkg_name(p) for p in package}
     kept = [p for p in current.packages if _canonical_pkg_name(p) not in drop]
-    if len(kept) == len(current.packages) and current.customized:
-        _fail("None of the specified packages are currently in `[packages]`.")
+    if len(kept) == len(current.packages):
+        _fail("None of the specified packages are currently active in this project.")
         return
     res = client.update_project_packages(
         project_id,

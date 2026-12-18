@@ -124,3 +124,15 @@ def test_packages_rm_and_reset(api):
     res_reset = runner.invoke(cli.app, ["packages", "reset", "--project", "proj-1", "--json"])
     assert res_reset.exit_code == 0, res_reset.output
     assert api.body_for("PUT", "/api/projects/proj-1/packages") == {"reset_packages": True}
+
+
+def test_packages_rm_rejects_noop_on_non_customized_project(api):
+    api.route(
+        "GET",
+        "/api/projects/proj-1/packages",
+        {**CURRENT, "customized": False},
+    )
+
+    res = runner.invoke(cli.app, ["packages", "rm", "nonexistent", "--project", "proj-1"])
+    assert res.exit_code != 0
+    assert [r.method for r in api.requests] == ["GET"]
