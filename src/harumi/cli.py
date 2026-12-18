@@ -2269,6 +2269,231 @@ def skills_add(
 
 
 # ---------------------------------------------------------------------------
+# harumi packages — kernel libraries and solvers in harumi.toml
+# ---------------------------------------------------------------------------
+
+packages_app = _typer(
+    help="Inspect and configure kernel libraries and packages (`[packages]` in harumi.toml).",
+    no_args_is_help=True,
+)
+app.add_typer(packages_app, name="packages")
+
+_PACKAGES_PROJECT = typer.Option(
+    None,
+    "--project",
+    "-p",
+    help="Project id. Uses the .harumi binding if omitted; at a terminal with neither, you pick from a list.",
+)
+_PKG_NAME_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?")
+
+
+def _canonical_pkg_name(spec: str) -> str:
+    m = _PKG_NAME_RE.match(spec.strip())
+    raw = m.group(0) if m else spec.strip()
+    return re.sub(r"[-_.]+", "-", raw).lower()
+
+
+@packages_app.command("catalog")
+@_handle_errors
+def packages_catalog(
+    category: Optional[str] = typer.Option(None, "--category", help="Filter by category (solvers, data, visualization, export, geo)."),
+    query: Optional[str] = typer.Option(None, "--query", "-q", help="Filter by package name, label, or description."),
+    as_json: bool = _JSON,
+    api_url: Optional[str] = _API_URL,
+    org: Optional[str] = _ORG,
+) -> None:
+    """List curated solvers and Python libraries available for project kernels."""
+    client = _get_client(api_url=api_url, org=org)
+    items = client.list_package_catalog()
+    if category:
+        items = [p for p in items if p.category.lower() == category.lower()]
+    if query:
+        needle = query.lower()
+        items = [
+            p for p in items
+            if needle in p.name.lower() or needle in p.label.lower() or needle in p.description.lower()
+        ]
+    if as_json:
+        _emit_json([json_out.package_catalog(p) for p in items])
+        return
+    if not items:
+        console.print("No matching kernel packages found.")
+        return
+    table = Table("name", "label", "category", "default", "description")
+    table.columns[0].no_wrap = True
+    for p in items:
+        default_label = "yes" if p.default_in_base else (f"kernel:{p.requires_kernel_family}" if p.requires_kernel_family else "optional")
+        table.add_row(_cell(p.name), _cell(p.label), _cell(p.category), _cell(default_label), _cell(p.description))
+    console.print(table)
+
+
+@packages_app.command("list")
+@_handle_errors
+def packages_list(
+    ref: Optional[str] = typer.Option(None, "--ref", help="Git ref (branch, tag, or commit). Defaults to the live branch."),
+    project: Optional[str] = _PACKAGES_PROJECT,
+    as_json: bool = _JSON,
+    api_url: Optional[str] = _API_URL,
+    org: Optional[str] = _ORG,
+) -> None:
+    """Show the project's configured kernel and active `[packages]`."""
+    project_id = _resolve_project(project, api_url=api_url, org=org)
+    client = _get_client(api_url=api_url, org=org)
+    cfg = client.get_project_packages(project_id, ref=ref)
+    if as_json:
+        _emit_json(json_out.project_packages(cfg))
+        return
+    mode = "custom ([packages] in harumi.toml)" if cfg.customized else "default kernel image"
+    console.print(f"Kernel: [bold]{escape(cfg.kernel_spec)}[/bold]  |  Mode: [bold]{escape(mode)}[/bold]  |  Ref: {escape(cfg.ref)}")
+    if not cfg.packages:
+        console.print("[dim]No packages selected (isolated bare Python environment).[/dim]")
+        return
+    for pkg in cfg.packages:
+        console.print(f"  • {escape(pkg)}")
+
+
+@packages_app.command("add")
+@_handle_errors
+def packages_add(
+    package: list[str] = typer.Argument(..., help="One or more PyPI package specs (e.g. ortools, polars>=1.0)."),
+    kernel: Optional[str] = typer.Option(None, "--kernel", "-k", help="Also set `[run].kernel` in harumi.toml."),
+    branch: Optional[str] = typer.Option(None, "--branch", "-b", help="Branch to commit to (defaults to live branch)."),
+    message: Optional[str] = typer.Option(None, "--message", "-m", help="Commit message."),
+    project: Optional[str] = _PACKAGES_PROJECT,
+    as_json: bool = _JSON,
+    api_url: Optional[str] = _API_URL,
+    org: Optional[str] = _ORG,
+) -> None:
+    """Add or update packages in `[packages]` and commit `harumi.toml`."""
+    project_id = _resolve_project(project, api_url=api_url, org=org)
+    client = _get_client(api_url=api_url, org=org)
+    current = client.get_project_packages(project_id, ref=branch)
+    merged = list(current.packages)
+    for raw in package:
+        canon = _canonical_pkg_name(raw)
+        merged = [p for p in merged if _canonical_pkg_name(p) != canon]
+        merged.append(raw.strip())
+    res = client.update_project_packages(
+        project_id,
+        packages=merged,
+        kernel_spec=kernel,
+        branch=branch,
+        commit_message=message,
+    )
+    if as_json:
+        _emit_json(json_out.project_packages_update(res))
+        return
+    console.print(
+        f"[bold green]Updated[/bold green] kernel [bold]{escape(res.kernel_spec)}[/bold] "
+        f"({len(res.packages)} packages) on [bold]{escape(res.branch)}[/bold]."
+    )
+
+
+@packages_app.command("rm")
+@_handle_errors
+def packages_rm(
+    package: list[str] = typer.Argument(..., help="One or more package names to remove."),
+    kernel: Optional[str] = typer.Option(None, "--kernel", "-k", help="Also set `[run].kernel` in harumi.toml."),
+    branch: Optional[str] = typer.Option(None, "--branch", "-b", help="Branch to commit to (defaults to live branch)."),
+    message: Optional[str] = typer.Option(None, "--message", "-m", help="Commit message."),
+    project: Optional[str] = _PACKAGES_PROJECT,
+    as_json: bool = _JSON,
+    api_url: Optional[str] = _API_URL,
+    org: Optional[str] = _ORG,
+) -> None:
+    """Remove packages from `[packages]` and commit `harumi.toml`."""
+    project_id = _resolve_project(project, api_url=api_url, org=org)
+    client = _get_client(api_url=api_url, org=org)
+    current = client.get_project_packages(project_id, ref=branch)
+    drop = {_canonical_pkg_name(p) for p in package}
+    kept = [p for p in current.packages if _canonical_pkg_name(p) not in drop]
+    if len(kept) == len(current.packages):
+        _fail("None of the specified packages are currently active in this project.")
+        return
+    res = client.update_project_packages(
+        project_id,
+        packages=kept,
+        kernel_spec=kernel,
+        branch=branch,
+        commit_message=message,
+    )
+    if as_json:
+        _emit_json(json_out.project_packages_update(res))
+        return
+    console.print(
+        f"[bold green]Updated[/bold green] kernel [bold]{escape(res.kernel_spec)}[/bold] "
+        f"({len(res.packages)} packages) on [bold]{escape(res.branch)}[/bold]."
+    )
+
+
+@packages_app.command("set")
+@_handle_errors
+def packages_set(
+    package: Optional[list[str]] = typer.Argument(None, help="Exact list of packages to keep active."),
+    empty: bool = typer.Option(False, "--empty", help="Set an empty package list (isolated bare Python)."),
+    kernel: Optional[str] = typer.Option(None, "--kernel", "-k", help="Also set `[run].kernel` in harumi.toml."),
+    branch: Optional[str] = typer.Option(None, "--branch", "-b", help="Branch to commit to (defaults to live branch)."),
+    message: Optional[str] = typer.Option(None, "--message", "-m", help="Commit message."),
+    project: Optional[str] = _PACKAGES_PROJECT,
+    as_json: bool = _JSON,
+    api_url: Optional[str] = _API_URL,
+    org: Optional[str] = _ORG,
+) -> None:
+    """Replace `[packages].include` with an exact list (or `--empty`) and commit."""
+    chosen = list(package or [])
+    if empty and chosen:
+        _fail("Pass package names OR --empty, not both.")
+        return
+    if not empty and not chosen:
+        _fail("Pass at least one package name, or --empty for bare Python.")
+        return
+    project_id = _resolve_project(project, api_url=api_url, org=org)
+    client = _get_client(api_url=api_url, org=org)
+    res = client.update_project_packages(
+        project_id,
+        packages=chosen,
+        kernel_spec=kernel,
+        branch=branch,
+        commit_message=message,
+    )
+    if as_json:
+        _emit_json(json_out.project_packages_update(res))
+        return
+    console.print(
+        f"[bold green]Set[/bold green] {len(res.packages)} package(s) on [bold]{escape(res.branch)}[/bold]."
+    )
+
+
+@packages_app.command("reset")
+@_handle_errors
+def packages_reset(
+    kernel: Optional[str] = typer.Option(None, "--kernel", "-k", help="Also set `[run].kernel` in harumi.toml."),
+    branch: Optional[str] = typer.Option(None, "--branch", "-b", help="Branch to commit to (defaults to live branch)."),
+    message: Optional[str] = typer.Option(None, "--message", "-m", help="Commit message."),
+    project: Optional[str] = _PACKAGES_PROJECT,
+    as_json: bool = _JSON,
+    api_url: Optional[str] = _API_URL,
+    org: Optional[str] = _ORG,
+) -> None:
+    """Remove `[packages]` from `harumi.toml` so runs use the default kernel image."""
+    project_id = _resolve_project(project, api_url=api_url, org=org)
+    client = _get_client(api_url=api_url, org=org)
+    res = client.update_project_packages(
+        project_id,
+        reset_packages=True,
+        kernel_spec=kernel,
+        branch=branch,
+        commit_message=message,
+    )
+    if as_json:
+        _emit_json(json_out.project_packages_update(res))
+        return
+    console.print(
+        f"[bold green]Reset[/bold green] `[packages]` to the default kernel image on [bold]{escape(res.branch)}[/bold]."
+    )
+
+
+# ---------------------------------------------------------------------------
 # Discovery commands
 # ---------------------------------------------------------------------------
 
@@ -7337,7 +7562,7 @@ _PANELS: dict[str, list[str]] = {
     # `examples` and `specs` are lists you look things up in before `new` and `run`, so they sit with them.
     "Get started": ["login", "start", "new", "import", "clone", "link", "examples"],
     "Run and results": ["run", "runs", "compare", "check", "specs", "usage"],
-    "Project": ["projects", "issues", "files", "dashboard", "share", "datasources", "tags", "schedules", "secrets", "memories", "skills"],
+    "Project": ["projects", "issues", "files", "dashboard", "share", "datasources", "tags", "schedules", "secrets", "memories", "skills", "packages"],
     "Account and team": ["whoami", "logout", "profile", "keys", "org", "agent-skills"],
     "Help and updates": ["status", "whats-new"],
 }
@@ -7434,6 +7659,12 @@ _EXAMPLES: dict[str, list[tuple[str, str]]] = {
     "usage": [("harumi usage", "plan, weekly and monthly use"), ("harumi usage --json", "for scripts")],
     "dashboard validate": [("harumi dashboard validate", ""), ("harumi dashboard validate --latest", "also check paths against the last run")],
     "skills add": [("harumi skills add SLUG", "SLUG is from `skills library`")],
+    "packages catalog": [("harumi packages catalog", "list curated solvers and libraries"), ("harumi packages catalog --category solvers", "")],
+    "packages list": [("harumi packages list", "show current kernel and active packages")],
+    "packages add": [("harumi packages add ortools polars>=1.0", "add or update packages in harumi.toml")],
+    "packages rm": [("harumi packages rm geopandas", "remove a package from harumi.toml")],
+    "packages set": [("harumi packages set ortools pandas", "pin exact package list"), ("harumi packages set --empty", "bare Python environment")],
+    "packages reset": [("harumi packages reset", "use default pre-installed kernel image")],
     "agent-skills install": [("harumi agent-skills install", "every agent it finds"), ("harumi agent-skills install --agent cursor", ""), ("harumi agent-skills install --dry-run", "show, do not write")],
     "profile set": [("harumi profile set --first-name Ana --last-name Silva", ""), ('harumi profile set --bio ""', "an empty value clears it")],
     "projects rm": [("harumi projects rm PROJECT_ID", "moves it to the Trash"), ("harumi projects rm PROJECT_ID --yes", "do not ask")],

@@ -42,6 +42,7 @@ from harumi.models import (
     Issue,
     IssueComment,
     IssueList,
+    KernelPackageInfo,
     KernelSpec,
     Memory,
     MemoryList,
@@ -53,6 +54,8 @@ from harumi.models import (
     Project,
     ProjectExecuteResponse,
     ProjectFileList,
+    ProjectPackages,
+    ProjectPackagesUpdate,
     ProjectReadiness,
     ProjectRun,
     ProjectShareLink,
@@ -475,6 +478,44 @@ class Client:
     def get_specs(self) -> list[KernelSpec]:
         response = self.api.request("GET", "/sandbox/specs")
         return [KernelSpec.model_validate(s) for s in response.json()]
+
+    def list_package_catalog(self) -> list[KernelPackageInfo]:
+        """List the curated kernel solver/library catalog (`GET /sandbox/packages`)."""
+        response = self.api.request("GET", "/sandbox/packages")
+        return [KernelPackageInfo.model_validate(p) for p in response.json().get("packages", [])]
+
+    def get_project_packages(
+        self, project_id: str, *, ref: Optional[str] = None
+    ) -> ProjectPackages:
+        """Read a project's kernel runtime and selected `[packages]` from `harumi.toml`."""
+        params = {"ref": ref} if ref else None
+        response = self.api.request("GET", f"/projects/{_q(project_id)}/packages", params=params)
+        return ProjectPackages.model_validate(response.json())
+
+    def update_project_packages(
+        self,
+        project_id: str,
+        *,
+        packages: Optional[list[str]] = None,
+        reset_packages: bool = False,
+        kernel_spec: Optional[str] = None,
+        branch: Optional[str] = None,
+        commit_message: Optional[str] = None,
+    ) -> ProjectPackagesUpdate:
+        """Update `[packages]` and/or `[run].kernel` in `harumi.toml` and commit."""
+        body: dict[str, Any] = {}
+        if packages is not None:
+            body["packages"] = packages
+        if reset_packages:
+            body["reset_packages"] = True
+        if kernel_spec is not None:
+            body["kernel_spec"] = kernel_spec
+        if branch is not None:
+            body["branch"] = branch
+        if commit_message is not None:
+            body["commit_message"] = commit_message
+        response = self.api.request("PUT", f"/projects/{_q(project_id)}/packages", json=body)
+        return ProjectPackagesUpdate.model_validate(response.json())
 
     def list_blueprints(self) -> list[BlueprintSummary]:
         """List project blueprints (pass a `.slug` as `--blueprint` to `create_project`)."""

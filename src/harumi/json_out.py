@@ -41,6 +41,9 @@ ORG_ROLE = (
 )
 BLUEPRINT = ("slug", "name", "description")
 SKILL_PRESET = ("slug", "name", "description", "category", "tags", "version")
+PACKAGE_CATALOG = ("name", "label", "category", "description", "default_in_base", "requires_kernel_family")
+PROJECT_PACKAGES = ("project_id", "ref", "kernel_spec", "customized", "packages", "source", "editable")
+PROJECT_PACKAGES_UPDATE = ("project_id", "branch", "kernel_spec", "customized", "packages", "commit_sha", "changed")
 COMPARE = ("columns", "kpis", "winner_run_id", "no_winner_reason", "warnings", "fairness")
 COMPARE_COLUMN = ("run_id", "branch", "commit", "status", "runtime_s", "source")
 COMPARE_KPI = ("key", "label", "unit", "direction", "primary", "values", "deltas")
@@ -172,6 +175,18 @@ def blueprint(b: Any) -> dict:
 def skill_preset(p: Any) -> dict:
     """A library preset as a script sees it: never its content, which `skills add` writes to a file."""
     return _pick(p, SKILL_PRESET)
+
+
+def package_catalog(p: Any) -> dict:
+    return _pick(p, PACKAGE_CATALOG)
+
+
+def project_packages(p: Any) -> dict:
+    return _pick(p, PROJECT_PACKAGES)
+
+
+def project_packages_update(p: Any) -> dict:
+    return _pick(p, PROJECT_PACKAGES_UPDATE)
 
 
 def _pick_dict(data: Any, fields: Iterable[str]) -> dict:

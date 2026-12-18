@@ -58,6 +58,41 @@ class KernelSpec(BaseModel):
     icon: Optional[str] = None
 
 
+class KernelPackageInfo(BaseModel):
+    """One entry from GET /sandbox/packages."""
+
+    name: str
+    label: str
+    category: str
+    description: str
+    default_in_base: bool = True
+    requires_kernel_family: Optional[str] = None
+
+
+class ProjectPackages(BaseModel):
+    """Response from GET /projects/{id}/packages."""
+
+    project_id: str
+    ref: str
+    kernel_spec: str
+    customized: bool = False
+    packages: list[str] = Field(default_factory=list)
+    source: str = "harumi.toml"
+    editable: bool = True
+
+
+class ProjectPackagesUpdate(BaseModel):
+    """Response from PUT /projects/{id}/packages."""
+
+    project_id: str
+    branch: str
+    kernel_spec: str
+    customized: bool = False
+    packages: list[str] = Field(default_factory=list)
+    commit_sha: Optional[str] = None
+    changed: int = 0
+
+
 class Project(BaseModel):
     """A Harumi project <-> projects/schemas.py:Project."""
 
