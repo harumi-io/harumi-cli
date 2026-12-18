@@ -7,7 +7,7 @@ description: Guide for using the `harumi` CLI to run local optimization/solver c
 
 Drives the `harumi` CLI (source: `harumi-cli`, package `harumi`). Every run is git-ref based: code lives in a per-project Harumi Git (Gitea) repo. The CLI auto-manages a scratch branch so users can iterate without manually committing.
 
-The CLI targets one of two environments (see [Config & environments](#config--environments)): `production` (default) and `staging` (internal, behind Google IAP, `git-gcp.dev.harumi.io`). Each has its own Supabase, so each has its own login. The git-first `run` flow currently only works on `staging` — production Gitea (`git-gcp.harumi.io`) is not live yet, so on production only the non-git commands (`projects`/`datasources`/`secrets`/`org`/`profile`) work.
+The CLI targets one of two environments (see [Config & environments](#config--environments)): `production` (default, `https://api.harumi.io/api`, `https://git.harumi.io`) and `staging` (internal, behind Google IAP, `git-gcp.dev.harumi.io`). Each has its own Supabase, so each has its own login.
 
 For the full flag-by-flag reference and troubleshooting table, see [references/commands.md](references/commands.md).
 
@@ -125,7 +125,7 @@ git archive --format=zip -o repo.zip harumi/main      # zip the repo
 
 ## Dashboards & widgets
 
-A project renders **one dashboard per repo-committed spec**: every `dashboard/<name>.toml` (alphabetical) plus the legacy root `dashboard.toml` (shown last). Specs are ordinary files in the clone (edit, commit, `git push harumi`), and bound by dot-path keys to `output/output.json` — the file a run writes. With more than one spec the platform shows a **dashboard picker** above the run picker, on both the project page and the public share link; with exactly one there's no picker. Each spec's picker label is its optional top-level `title`, falling back to a prettified filename. Five widget types exist: `metric`, `table`, `line-chart`, `bar-chart`, `gantt-chart`. Full per-type key reference, TOML examples, matching `output.json` shapes, and the folder layout: [references/dashboard.md](references/dashboard.md).
+A project renders **one dashboard per repo-committed spec**: every `dashboard/<name>.toml` (alphabetical) plus the legacy root `dashboard.toml` (shown last). Specs are ordinary files in the clone (edit, commit, `git push harumi`), and bound by dot-path keys to `output/output.json` — the file a run writes. With more than one spec the platform shows a **dashboard picker** dropdown above the run picker on both the project page and the public share link; with exactly one there's no picker. Each spec's picker label is its optional top-level `title`, falling back to a prettified filename. Built-in widget types include `metric`, `table`, `chart`, `treemap`, `heatmap`, `timeline`, `map`, `custom`, and input controls (legacy `line-chart`, `bar-chart`, and `gantt-chart` still render). Full per-type key reference, TOML examples, matching `output.json` shapes, and the folder layout: [references/dashboard.md](references/dashboard.md).
 
 ```bash
 harumi dashboard widgets [--type metric]              # print the widget-type reference (always current)
@@ -281,7 +281,7 @@ There are two built-in environments, selectable in the CLI:
 
 | Env | API | Gitea | Access |
 |---|---|---|---|
-| `production` (default) | `https://api-gcp.harumi.io/api` | `https://git-gcp.harumi.io` | public |
+| `production` (default) | `https://api.harumi.io/api` | `https://git.harumi.io` | public |
 | `staging` | `https://api-gcp.dev.harumi.io/api` | `https://git-gcp.dev.harumi.io` | internal, behind Google IAP |
 
 Auth flows through harumi-api (`/users/otp`, `/users/refresh`), and each environment has its own Supabase — so **each environment has its own stored session**. You must `harumi login` once per environment; switching does not log you out of the other.

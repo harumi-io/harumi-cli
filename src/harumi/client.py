@@ -43,6 +43,7 @@ from harumi.models import (
     Issue,
     IssueComment,
     IssueList,
+    KernelPackageInfo,
     KernelSpec,
     Memory,
     MemoryList,
@@ -50,9 +51,12 @@ from harumi.models import (
     Organization,
     OrganizationInvitation,
     OrganizationMember,
+    OrganizationRole,
     Project,
     ProjectExecuteResponse,
     ProjectFileList,
+    ProjectPackages,
+    ProjectPackagesUpdate,
     ProjectReadiness,
     ProjectRun,
     ProjectShareLink,
@@ -475,6 +479,44 @@ class Client:
     def get_specs(self) -> list[KernelSpec]:
         response = self.api.request("GET", "/sandbox/specs")
         return [KernelSpec.model_validate(s) for s in response.json()]
+
+    def list_package_catalog(self) -> list[KernelPackageInfo]:
+        """List the curated kernel solver/library catalog (`GET /sandbox/packages`)."""
+        response = self.api.request("GET", "/sandbox/packages")
+        return [KernelPackageInfo.model_validate(p) for p in response.json().get("packages", [])]
+
+    def get_project_packages(
+        self, project_id: str, *, ref: Optional[str] = None
+    ) -> ProjectPackages:
+        """Read a project's kernel runtime and selected `[packages]` from `harumi.toml`."""
+        params = {"ref": ref} if ref else None
+        response = self.api.request("GET", f"/projects/{_q(project_id)}/packages", params=params)
+        return ProjectPackages.model_validate(response.json())
+
+    def update_project_packages(
+        self,
+        project_id: str,
+        *,
+        packages: Optional[list[str]] = None,
+        reset_packages: bool = False,
+        kernel_spec: Optional[str] = None,
+        branch: Optional[str] = None,
+        commit_message: Optional[str] = None,
+    ) -> ProjectPackagesUpdate:
+        """Update `[packages]` and/or `[run].kernel` in `harumi.toml` and commit."""
+        body: dict[str, Any] = {}
+        if packages is not None:
+            body["packages"] = packages
+        if reset_packages:
+            body["reset_packages"] = True
+        if kernel_spec is not None:
+            body["kernel_spec"] = kernel_spec
+        if branch is not None:
+            body["branch"] = branch
+        if commit_message is not None:
+            body["commit_message"] = commit_message
+        response = self.api.request("PUT", f"/projects/{_q(project_id)}/packages", json=body)
+        return ProjectPackagesUpdate.model_validate(response.json())
 
     def list_blueprints(self) -> list[BlueprintSummary]:
         """List project blueprints (pass a `.slug` as `--blueprint` to `create_project`)."""
@@ -1039,25 +1081,55 @@ class Client:
         response = self.api.request("GET", f"/users/organizations/{organization_id}/users")
         return [OrganizationMember.model_validate(m) for m in response.json()]
 
-    def invite_organization_member(self, organization_id: str, email: str, role: str) -> None:
+    def list_organization_roles(self, organization_id: str) -> list[OrganizationRole]:
+        response = self.api.request("GET", f"/users/organizations/{organization_id}/roles")
+        return [OrganizationRole.model_validate(r) for r in response.json()]
+
+    def invite_organization_member(
+        self,
+        organization_id: str,
+        email: str,
+        role: Optional[str] = None,
+        *,
+        role_ids: Optional[list[str]] = None,
+    ) -> None:
         """Invite an email, whether or not it has an account.
 
         The API answers 202 with an empty body on purpose: the answer never says
         whether the address has an account, so there is nothing to parse.
         """
+        payload: dict[str, Any] = {"email": email}
+        if role_ids is not None:
+            payload["role_ids"] = role_ids
+        elif role is not None:
+            payload["role"] = role
+        else:
+            raise ValueError("Either role or role_ids must be provided")
         self.api.request(
             "POST",
             f"/users/organizations/{organization_id}/users",
-            json={"email": email, "role": role},
+            json=payload,
         )
 
     def update_organization_member_role(
-        self, organization_id: str, user_id: str, role: str
+        self,
+        organization_id: str,
+        user_id: str,
+        role: Optional[str] = None,
+        *,
+        role_ids: Optional[list[str]] = None,
     ) -> OrganizationMember:
+        payload: dict[str, Any] = {}
+        if role_ids is not None:
+            payload["role_ids"] = role_ids
+        elif role is not None:
+            payload["role"] = role
+        else:
+            raise ValueError("Either role or role_ids must be provided")
         response = self.api.request(
             "PUT",
             f"/users/organizations/{organization_id}/users/{user_id}",
-            json={"role": role},
+            json=payload,
         )
         return OrganizationMember.model_validate(response.json())
 

@@ -91,6 +91,7 @@ TIERS: dict[str, tuple[str, str]] = {
     # -- organizations --------------------------------------------------------
     "org list": (READ, ""),
     "org members": (READ, ""),
+    "org roles": (READ, ""),
     "org create": (MANUAL, "creates a real, billable organization"),
     "org rm": (MANUAL, "destroys a real organization and everything in it"),
     "org use": (LOCAL, "writes only the throwaway HARUMI_HOME config"),
@@ -199,6 +200,13 @@ TIERS: dict[str, tuple[str, str]] = {
     "agent-hooks install": (LOCAL, "run with --dry-run so it never writes real IDE configs"),
     "agent-hooks uninstall": (LOCAL, "run with --dry-run so it never writes real IDE configs"),
     "agent-hooks status": (LOCAL, ""),
+    # -- packages -------------------------------------------------------------
+    "packages catalog": (READ, ""),
+    "packages list": (READ, ""),
+    "packages add": (CANARY, ""),
+    "packages rm": (CANARY, ""),
+    "packages set": (CANARY, ""),
+    "packages reset": (CANARY, ""),
 }
 
 
@@ -246,6 +254,7 @@ PLAN: tuple[Step, ...] = (
     Step("org list"),
     # Skipped automatically for a personal-workspace session, where {org} is empty.
     Step("org members", ("{org}",)),
+    Step("org roles", ("{org}",)),
     Step("projects list"),
     Step("projects trash"),
     Step("dashboard widgets"),

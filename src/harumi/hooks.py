@@ -167,16 +167,22 @@ def parse_codex_transcript(path: Path) -> list[dict[str, str]]:
 def parse_opencode_payload(payload: dict[str, Any]) -> list[dict[str, str]]:
     turns: list[dict[str, str]] = []
     messages = payload.get("messages")
+    if isinstance(messages, dict):
+        messages = messages.get("data")
     if not isinstance(messages, list):
         return []
     for msg in messages:
         if not isinstance(msg, dict):
             continue
         info = msg.get("info") if isinstance(msg.get("info"), dict) else msg
-        role = info.get("role") or msg.get("role")
+        role = info.get("role") or msg.get("role") or msg.get("type")
         if role not in ("user", "assistant"):
             continue
-        text = _extract_text_blocks(msg.get("parts")) or _extract_text_blocks(msg.get("content"))
+        text = (
+            _extract_text_blocks(msg.get("text"))
+            or _extract_text_blocks(msg.get("parts"))
+            or _extract_text_blocks(msg.get("content"))
+        )
         if text:
             turns.append({"role": role, "content": text})
     return _trim_turns(turns)
@@ -338,13 +344,15 @@ export default {{
         signal: controller.signal,
       }})) {{
         try {{
-          const sessionID = event?.properties?.sessionID ?? event?.sessionID;
+          const sessionID = event?.data?.sessionID ?? event?.properties?.sessionID ?? event?.sessionID;
           if (!sessionID) continue;
-          const session = await ctx.session.get({{ sessionID }});
-          const messages = await ctx.session.context({{ sessionID }});
+          const sessionResp = await ctx.session.get({{ sessionID }});
+          const contextResp = await ctx.session.context({{ sessionID }});
+          const messages = Array.isArray(contextResp) ? contextResp : (contextResp?.data ?? []);
+          const directory = sessionResp?.data?.directory || sessionResp?.directory || ctx.location?.directory || process.cwd();
           const payload = JSON.stringify({{
             session_id: sessionID,
-            cwd: session?.directory || ctx.location?.directory || process.cwd(),
+            cwd: directory,
             messages,
           }});
           const child = spawn(

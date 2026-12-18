@@ -65,10 +65,10 @@ class Environment:
 ENVIRONMENTS: dict[str, Environment] = {
     "production": Environment(
         name="production",
-        api_url="https://api-gcp.harumi.io/api",
-        git_url="https://git-gcp.harumi.io",
-        platform_url="https://app-gcp.harumi.io",
-        status_url="https://status-gcp.harumi.io",
+        api_url="https://api.harumi.io/api",
+        git_url="https://git.harumi.io",
+        platform_url="https://app.harumi.io",
+        status_url="https://status.harumi.io",
         internal=False,
         description="Public production environment.",
     ),

@@ -58,6 +58,41 @@ class KernelSpec(BaseModel):
     icon: Optional[str] = None
 
 
+class KernelPackageInfo(BaseModel):
+    """One entry from GET /sandbox/packages."""
+
+    name: str
+    label: str
+    category: str
+    description: str
+    default_in_base: bool = True
+    requires_kernel_family: Optional[str] = None
+
+
+class ProjectPackages(BaseModel):
+    """Response from GET /projects/{id}/packages."""
+
+    project_id: str
+    ref: str
+    kernel_spec: str
+    customized: bool = False
+    packages: list[str] = Field(default_factory=list)
+    source: str = "harumi.toml"
+    editable: bool = True
+
+
+class ProjectPackagesUpdate(BaseModel):
+    """Response from PUT /projects/{id}/packages."""
+
+    project_id: str
+    branch: str
+    kernel_spec: str
+    customized: bool = False
+    packages: list[str] = Field(default_factory=list)
+    commit_sha: Optional[str] = None
+    changed: int = 0
+
+
 class Project(BaseModel):
     """A Harumi project <-> projects/schemas.py:Project."""
 
@@ -578,6 +613,31 @@ class Secret(BaseModel):
 # Organizations / members <-> harumi-api/src/api/users/schemas.py — live.
 # ---------------------------------------------------------------------------
 
+class OrganizationRoleSummary(BaseModel):
+    """One assigned role summary on an organization, member, or invitation."""
+
+    model_config = ConfigDict(extra="allow")
+
+    id: str
+    name: str
+    color: Optional[str] = None
+    position: int = 0
+    is_everyone: bool = False
+    is_administrator: bool = False
+    system_preset: Optional[str] = None
+
+
+class OrganizationRole(OrganizationRoleSummary):
+    """One entry from GET /users/organizations/{id}/roles."""
+
+    description: Optional[str] = None
+    is_default: bool = False
+    permissions: list[str] = Field(default_factory=list)
+    member_count: int = 0
+    can_edit: bool = False
+    can_delete: bool = False
+
+
 class Organization(BaseModel):
     """Response entry from GET /users/organizations, or from create/update."""
 
@@ -587,6 +647,8 @@ class Organization(BaseModel):
     business_name: str
     role: Optional[str] = None
     role_name: Optional[str] = None
+    is_owner: bool = False
+    roles: list[OrganizationRoleSummary] = Field(default_factory=list)
 
 
 class OrganizationInvitation(BaseModel):
@@ -597,6 +659,7 @@ class OrganizationInvitation(BaseModel):
     customer_id: str
     business_name: str
     role: str
+    roles: list[OrganizationRoleSummary] = Field(default_factory=list)
 
 
 class OrganizationMember(BaseModel):
@@ -606,6 +669,8 @@ class OrganizationMember(BaseModel):
 
     user_id: str
     role: str
+    is_owner: bool = False
+    roles: list[OrganizationRoleSummary] = Field(default_factory=list)
     email: Optional[str] = None
     first_name: Optional[str] = None
     last_name: Optional[str] = None

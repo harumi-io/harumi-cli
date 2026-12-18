@@ -255,7 +255,7 @@ def api(monkeypatch) -> FakeApi:
         # self-hosted stack and silently drop the hint the tests below assert on. The
         # MockTransport routes on the path only, so nothing leaves the process.
         return Client(
-            api_url="https://api-gcp.harumi.io/api",
+            api_url="https://api.harumi.io/api",
             git_url=git_url,
             org_id=org,
             transport=transport,
@@ -383,7 +383,7 @@ def test_a_connection_failure_is_an_error_message_not_a_traceback(monkeypatch, b
         "_get_client",
         # Stock host so the status hint is shown; see the `api` fixture.
         lambda api_url=None, git_url=None, org=None: Client(
-            api_url="https://api-gcp.harumi.io/api", transport=httpx.MockTransport(refuse)
+            api_url="https://api.harumi.io/api", transport=httpx.MockTransport(refuse)
         ),
     )
 
@@ -391,7 +391,7 @@ def test_a_connection_failure_is_an_error_message_not_a_traceback(monkeypatch, b
 
     assert result.exit_code == 1
     assert "Couldn't connect to Harumi" in result.output
-    assert "https://status-gcp.harumi.io" in result.output
+    assert "https://status.harumi.io" in result.output
     assert not isinstance(result.exception, httpx.HTTPError)
 
 
@@ -418,7 +418,7 @@ def test_status_lists_services_and_exits_zero_when_all_are_up(monkeypatch):
     result = runner.invoke(cli.app, ["status"])
 
     assert result.exit_code == 0
-    assert seen == ["https://status-gcp.harumi.io/api/v1/endpoints/statuses"]
+    assert seen == ["https://status.harumi.io/api/v1/endpoints/statuses"]
     assert "API" in result.output and "Database" in result.output
     assert "down" not in result.output
 
@@ -482,14 +482,14 @@ def test_a_non_string_status_or_api_url_in_config_json_does_not_crash_the_error_
     path.write_text(json.dumps({"status_url": 5, "api_url": ["x"], "platform_url": 7, "git_url": {}, "org_id": 3}))
 
     err = ApiUnreachableError("Could not reach harumi-api: x")
-    assert "status-gcp.harumi.io" in cli._format_api_error(err)
+    assert "status.harumi.io" in cli._format_api_error(err)
     # Config.load and the platform URL read the same file and must not crash either.
     from harumi.config import Config, active_platform_url
 
     config = Config.load()
-    assert config.api_url == "https://api-gcp.harumi.io/api"
+    assert config.api_url == "https://api.harumi.io/api"
     assert config.org_id is None
-    assert active_platform_url() == "https://app-gcp.harumi.io"
+    assert active_platform_url() == "https://app.harumi.io"
 
 
 @pytest.mark.parametrize("value", [["staging"], {"a": 1}, 5, True])
@@ -832,7 +832,10 @@ def test_import_writes_a_minimal_manifest_when_the_folder_has_none(api, git_ops,
     result = runner.invoke(cli.app, ["import", str(folder)])
 
     assert result.exit_code == 0, result.output
-    assert "or_python_small" in (folder / "harumi.toml").read_text()
+    manifest_text = (folder / "harumi.toml").read_text()
+    assert "or_python_small" in manifest_text
+    assert "[output]" in manifest_text
+    assert 'dir = "output"' in manifest_text
     assert git_ops["push_folder"][0]["folder"] == folder
     assert (folder / ".harumi" / "config.json").exists()
 

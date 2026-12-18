@@ -96,7 +96,32 @@ def test_parse_codex_transcript_reads_rollout_messages(tmp_path: Path):
 
 
 def test_parse_opencode_payload_extracts_text_parts():
-    turns = hooks.parse_opencode_payload(
+    # OpenCode V2 schema: Session.Message.User (`type="user"`, `text`) & Assistant (`type="assistant"`, `content`)
+    v2_turns = hooks.parse_opencode_payload(
+        {
+            "session_id": "ses_v2",
+            "messages": {
+                "data": [
+                    {"id": "m1", "type": "user", "text": "Split depots by region"},
+                    {
+                        "id": "m2",
+                        "type": "assistant",
+                        "content": [
+                            {"type": "tool", "name": "bash"},
+                            {"type": "text", "text": "Done."},
+                        ],
+                    },
+                ]
+            },
+        }
+    )
+    assert v2_turns == [
+        {"role": "user", "content": "Split depots by region"},
+        {"role": "assistant", "content": "Done."},
+    ]
+
+    # V1-style shape (`info.role` + `parts`) remains supported as fallback.
+    v1_turns = hooks.parse_opencode_payload(
         {
             "session_id": "ses_1",
             "messages": [
@@ -105,10 +130,7 @@ def test_parse_opencode_payload_extracts_text_parts():
             ],
         }
     )
-    assert turns == [
-        {"role": "user", "content": "Split depots by region"},
-        {"role": "assistant", "content": "Done."},
-    ]
+    assert v1_turns == v2_turns
 
 
 def test_sync_skips_unlinked_directory_without_network(tmp_path: Path):
