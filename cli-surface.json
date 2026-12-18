@@ -3252,9 +3252,9 @@
           "kind": "option",
           "type": "str",
           "required": false,
-          "multiple": false,
-          "default": "member",
-          "help": "admin | member | viewer"
+          "multiple": true,
+          "default": null,
+          "help": "Role name or id (repeat for multiple; defaults to member)."
         },
         {
           "opts": [
@@ -3527,7 +3527,7 @@
     },
     {
       "path": "org role",
-      "help": "Change a member's role.",
+      "help": "Change a member's role(s).",
       "params": [
         {
           "opts": [
@@ -3561,9 +3561,51 @@
           "kind": "option",
           "type": "str",
           "required": true,
+          "multiple": true,
+          "default": null,
+          "help": "Role name or id (repeat for multiple)."
+        },
+        {
+          "opts": [
+            "--api-url"
+          ],
+          "secondary_opts": [],
+          "kind": "option",
+          "type": "str",
+          "required": false,
           "multiple": false,
           "default": null,
-          "help": "admin | member | viewer"
+          "help": "Use another harumi-api (self-hosted or local)."
+        }
+      ]
+    },
+    {
+      "path": "org roles",
+      "help": "List an organization's roles.",
+      "params": [
+        {
+          "opts": [
+            "organization"
+          ],
+          "secondary_opts": [],
+          "kind": "argument",
+          "type": "str",
+          "required": false,
+          "multiple": false,
+          "default": null,
+          "help": "Organization name, or the start of its id. Defaults to the workspace you are in; a terminal picks if neither."
+        },
+        {
+          "opts": [
+            "--json"
+          ],
+          "secondary_opts": [],
+          "kind": "option",
+          "type": "boolean",
+          "required": false,
+          "multiple": false,
+          "default": false,
+          "help": "Print JSON on stdout instead of a table, for scripts."
         },
         {
           "opts": [

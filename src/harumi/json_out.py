@@ -35,6 +35,10 @@ ISSUE = ("number", "title", "status", "labels", "assignees", "author", "comment_
 TAG = ("name", "commit_sha", "message", "created_at")
 MEMORY = ("id", "scope", "content", "retrieval_mode", "source", "updated_at")
 MEMBER = ("user_id", "email", "first_name", "last_name", "role", "pending")
+ORG_ROLE = (
+    "id", "name", "description", "color", "position", "is_everyone", "is_administrator", "is_default",
+    "system_preset", "permissions", "member_count",
+)
 BLUEPRINT = ("slug", "name", "description")
 SKILL_PRESET = ("slug", "name", "description", "category", "tags", "version")
 COMPARE = ("columns", "kpis", "winner_run_id", "no_winner_reason", "warnings", "fairness")
@@ -145,7 +149,13 @@ def invitation(i: Any) -> dict:
 
 
 def member(m: Any) -> dict:
-    return _pick(m, MEMBER)
+    record = _pick(m, MEMBER)
+    record["roles"] = [{"id": r.id, "name": r.name} for r in (getattr(m, "roles", None) or [])]
+    return record
+
+
+def organization_role(r: Any) -> dict:
+    return _pick(r, ORG_ROLE)
 
 
 def spec(k: Any) -> dict:

@@ -38,9 +38,15 @@ class Api:
             {"id": O3, "business_name": "Zeta", "role": "member"},
         ]
         self.members = [
-            {"user_id": U1, "role": "owner", "email": "ana@example.com", "first_name": "Ana", "last_name": "Souza"},
+            {"user_id": U1, "role": "owner", "is_owner": True, "email": "ana@example.com", "first_name": "Ana", "last_name": "Souza"},
             {"user_id": U2, "role": "admin", "email": "bo@example.com", "first_name": "Bo", "last_name": None},
             {"user_id": U3, "role": "member", "email": "cy@example.com", "pending": True},
+        ]
+        self.roles = [
+            {"id": "r-ev", "name": "@everyone", "is_everyone": True, "is_administrator": False, "permissions": [], "member_count": 3},
+            {"id": "r-adm", "name": "Admin", "is_administrator": True, "system_preset": "admin", "permissions": [], "member_count": 1},
+            {"id": "r-mem", "name": "Member", "is_default": True, "system_preset": "member", "permissions": ["projects:read"], "member_count": 1},
+            {"id": "r-ops", "name": "Ops Lead", "permissions": ["projects:read", "runs:write"], "member_count": 0},
         ]
         self.calls: list[str] = []
         self.sent: list[dict] = []
@@ -63,6 +69,8 @@ class Api:
             return httpx.Response(200, json=self.profile)
         if p.endswith("/users/profile") and m == "POST":
             return httpx.Response(200, json={**self.profile, **body})
+        if p.endswith("/roles") and "/organizations/" in p and m == "GET":
+            return httpx.Response(200, json=self.roles)
         if p.endswith("/users") and "/organizations/" in p and m == "GET":
             return httpx.Response(200, json=self.members)
         if p.endswith("/users") and m == "POST":
@@ -173,6 +181,38 @@ def test_role_without_a_member_picks_one(api, monkeypatch):
 
     assert runner.invoke(cli.app, ["org", "role", "zeta", "--role", "viewer"]).exit_code == 0
     assert api.calls[-1].endswith(f"/users/{U3}") and U1 not in seen["values"]  # the owner can't be changed
+
+
+def test_custom_and_multi_roles_resolve_to_role_ids(api):
+    res_roles = runner.invoke(cli.app, ["org", "roles", "zeta", "--json"])
+    assert res_roles.exit_code == 0
+    assert [r["name"] for r in json.loads(res_roles.stdout)] == ["@everyone", "Admin", "Member", "Ops Lead"]
+
+    res_invite = runner.invoke(cli.app, ["org", "invite", "zeta", "--email", "new@example.com", "--role", "Ops Lead", "--role", "Member"])
+    assert res_invite.exit_code == 0, res_invite.output
+    assert api.sent[-1] == {"email": "new@example.com", "role_ids": ["r-ops", "r-mem"]}
+
+    res_update = runner.invoke(cli.app, ["org", "role", "zeta", "bo@example.com", "--role", "Ops Lead"])
+    assert res_update.exit_code == 0, res_update.output
+    assert api.sent[-1] == {"role_ids": ["r-ops"]}
+
+    puts_before = sum(1 for c in api.calls if c.startswith("PUT"))
+    bad = runner.invoke(cli.app, ["org", "role", "zeta", "bo@example.com", "--role", "@everyone"])
+    assert bad.exit_code == 1
+    assert sum(1 for c in api.calls if c.startswith("PUT")) == puts_before
+
+
+def test_role_escape_sequences_are_stripped_from_terminal_output(api):
+    api.roles.append({"id": "r-esc", "name": "Ops\x1b]8;;https://evil\x1b\\Lead", "permissions": [], "member_count": 0})
+    api.members[1]["roles"] = [{"id": "r-esc", "name": "Ops\x1b]8;;https://evil\x1b\\Lead"}]
+
+    res_invite = runner.invoke(cli.app, ["org", "invite", "zeta", "--email", "e@example.com", "--role", "r-esc"])
+    assert res_invite.exit_code == 0, res_invite.output
+    assert "\x1b" not in res_invite.output
+
+    res_role = runner.invoke(cli.app, ["org", "role", "zeta", "bo@example.com", "--role", "r-esc"])
+    assert res_role.exit_code == 0, res_role.output
+    assert "\x1b" not in res_role.output
 
 
 def test_removing_a_member_names_them_in_the_question(api, monkeypatch):

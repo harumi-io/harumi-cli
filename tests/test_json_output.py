@@ -64,6 +64,8 @@ class Api:
             return httpx.Response(200, json=[{"id": ORG, "business_name": "Acme [Labs]", "role": "owner"}])
         if p.endswith(f"/organizations/{ORG}/users"):
             return httpx.Response(200, json=[{"user_id": USER, "role": "owner", "email": "ana@example.com", "first_name": "Ana", "pending": False}])
+        if p.endswith(f"/organizations/{ORG}/roles"):
+            return httpx.Response(200, json=[{"id": "r1", "name": "Ops Lead", "permissions": ["projects:read"], "member_count": 1}])
         if p.endswith("/sandbox/specs"):
             return httpx.Response(200, json=[{"name": "or_python_small", "display_name": "Small", "language": "python", "description": "d",
                                               "size": {"name": "s", "cpu": 1.0, "memory": "2Gi", "gpu": False}, "subscription_required": False}])
@@ -132,6 +134,7 @@ COMMANDS = [
     ["memories", "list"],
     ["org", "list"],
     ["org", "members", ORG],
+    ["org", "roles", ORG],
     ["specs"],
     ["examples"],
     ["usage"],
@@ -195,6 +198,7 @@ def test_ids_are_whole_and_text_is_exactly_as_stored(api):
     assert run["id"] == RUN2 and run["git_branch"] == "feat/[x]"
     assert j(api, "projects", "list")[0]["name"] == "Demo [x]"
     assert j(api, "org", "list")[0]["name"] == "Acme [Labs]"
+    assert j(api, "org", "members", ORG)[0]["roles"] == []
 
 
 def test_secrets_list_never_includes_a_value(api):
