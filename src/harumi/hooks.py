@@ -34,13 +34,15 @@ _LEGACY_HOOK_MARKER = "harumi memories sync"
 
 _SECRET_PATTERNS = (
     re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----"),
-    re.compile(r"(?i)\b(authorization:\s*bearer\s+|bearer\s+)[A-Za-z0-9._\-]{16,}"),
+    re.compile(r"(?i)\b(authorization:\s*(?:bearer|token|basic)\s+|bearer\s+)[A-Za-z0-9._\-+/=]{16,}"),
     re.compile(r"(?i)(https?://)[^/\s:@]+:[^/\s@]+@"),
     re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b"),
     re.compile(
         r"\b(?:sk-[A-Za-z0-9_\-]{16,}|ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}"
         r"|xox[baprs]-[A-Za-z0-9\-]{10,}|AIza[0-9A-Za-z\-_]{20,}|AKIA[0-9A-Z]{16})\b"
     ),
+    # Unprefixed 40-hex tokens (e.g. Gitea personal access tokens).
+    re.compile(r"\b[0-9a-fA-F]{40}\b"),
 )
 
 _ENV_SECRET_LINE = re.compile(
@@ -51,10 +53,25 @@ _KV_SECRET_PAIR = re.compile(
 )
 
 
+def _stored_credential_values() -> list[str]:
+    try:
+        creds = config.load_credentials() or {}
+    except Exception:
+        return []
+    values: list[str] = []
+    for key in ("access_token", "refresh_token", "git_token"):
+        val = creds.get(key)
+        if isinstance(val, str) and len(val) >= 12:
+            values.append(val)
+    return values
+
+
 def scrub_secrets(text: str) -> str:
-    """Redact credentials, JWTs, URL userinfo, private keys, and key/value secret pairs locally."""
+    """Redact credentials, JWTs, URL userinfo, 40-hex tokens, private keys, and key/value secret pairs locally."""
     cleaned = _ENV_SECRET_LINE.sub(r"\1[REDACTED]", text)
     cleaned = _KV_SECRET_PAIR.sub(r'\1"[REDACTED]"', cleaned)
+    for secret in _stored_credential_values():
+        cleaned = cleaned.replace(secret, "[REDACTED]")
     for pat in _SECRET_PATTERNS:
         if pat.pattern.startswith("(?i)(https?://)"):
             cleaned = pat.sub(r"\1[REDACTED]@", cleaned)

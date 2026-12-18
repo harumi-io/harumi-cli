@@ -22,12 +22,20 @@ def no_network(monkeypatch):
     monkeypatch.setattr(httpx.HTTPTransport, "handle_request", refuse)
 
 
-def test_scrub_secrets_redacts_env_lines_jwts_urls_and_tokens():
+def test_scrub_secrets_redacts_env_lines_jwts_urls_and_tokens(tmp_path: Path, monkeypatch):
+    monkeypatch.setattr(config, "HARUMI_HOME", tmp_path / "home")
+    monkeypatch.setattr(config, "CONFIG_PATH", tmp_path / "home" / "config.json")
+    monkeypatch.setattr(config, "CREDENTIALS_PATH", tmp_path / "home" / "credentials.json")
+    config.save_credentials(access_token="stored-session-token-1234", refresh_token="stored-refresh-token-5678")
+
+    gitea_hex = "0123456789abcdef0123456789abcdef01234567"
     text = (
         "OPENAI_API_KEY=sk-1234567890abcdef1234\n"
         "Authorization: Bearer abcdef1234567890abcd\n"
         '{"access_token": "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ1MSJ9.sig12345678"}\n'
         "https://user:gitea_secret_token_99@git.harumi.io/org/repo.git\n"
+        f"bare gitea token {gitea_hex} and short sha c74d441\n"
+        "leaked stored-session-token-1234\n"
         "password: supersecretvalue\n"
         "-----BEGIN RSA PRIVATE KEY-----\nMIIE...\n-----END RSA PRIVATE KEY-----\n"
         "Kept normal constraint: depot cutoff is 18:00."
@@ -37,6 +45,9 @@ def test_scrub_secrets_redacts_env_lines_jwts_urls_and_tokens():
     assert "abcdef1234567890abcd" not in cleaned
     assert "eyJhbGciOiJIUzI1NiJ9" not in cleaned
     assert "gitea_secret_token_99" not in cleaned
+    assert gitea_hex not in cleaned
+    assert "stored-session-token-1234" not in cleaned
+    assert "c74d441" in cleaned
     assert "supersecretvalue" not in cleaned
     assert "MIIE..." not in cleaned
     assert "https://[REDACTED]@git.harumi.io/org/repo.git" in cleaned
