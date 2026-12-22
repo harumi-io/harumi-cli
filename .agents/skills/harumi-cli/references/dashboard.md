@@ -44,6 +44,9 @@ Get the live, in-code reference with `harumi dashboard widgets` (add `--type met
 | `gantt-chart` | `tasks_key` | `resource_key`, `label_key`, `start_key`, `end_key`, `duration_key`, `color_key`, `colors`, `time_unit` |
 | `timeline` | `items_key` | `resource_key`, `label_key`, `start_key`, `end_key`, `duration_key`, `color_key`, `colors`, `id_key`, `regions_key`, `region_start_key`, `region_end_key`, `region_label_key`, `region_resource_key`, `time_unit` |
 | `map` | `points_key` and/or `routes_key` (at least one) | `lat_key`, `lng_key`, `label_key`, `id_key`, `color_key`, `route_path_key`, `route_color_key`, `tile_url`, `attribution` |
+| `custom` | `source` | `height`, `width` (`half` \| `full`), `chrome` (`none` \| `card`), `capabilities` (`["inputs", "run"]`), `props` |
+| `input-slider` / `input-number` / `input-select` / `input-toggle` / `input-text` / `input-date` / `input-file` | `input` | — (label, bounds, options, accept, and default come from the matching `[[inputs]]` entry in `harumi.toml`) |
+| `run-button` | — | `label`, `confirm` |
 
 `gantt-chart` is deprecated in favor of `timeline`, and `line-chart`/`bar-chart` are retired aliases of `chart` (`variant = "line"` / `"bar"`) — all still render so a spec written before they were replaced keeps working; write new widgets against `chart`/`timeline` instead. `harumi dashboard validate` reads a `line-chart`/`bar-chart` as the `chart` it means, so it validates clean.
 
@@ -208,6 +211,15 @@ Semantics worth knowing:
 - `time_unit` is either a plain display suffix (e.g. `"min"`, the default reading — start/end/duration are bare numbers with that unit) or a wall-clock sentinel: `"epoch"` (seconds since epoch), `"epoch_ms"` (milliseconds), or `"iso"` (an ISO 8601 string) — any of the three render as a real date/time instead of a bare number, and scale a `[clock]` play bar's playback speed accordingly.
 
 `timeline` is the same shape plus more: fragmented tasks fold into one item with gaps (`id_key`), non-working spans render as background bands (`regions_key` + `region_*`), and a `[clock]` section (see below) drives a now-marker over it.
+
+### `custom` — HTML in a sandboxed frame
+
+`source` is a repo HTML path (e.g. `widgets/board.html`), `output:<path>` for a file written by the run, or `app` for the project's deployed Streamlit app.
+
+- **`chrome`**: defaults to `none` (frameless; `title`/`subtitle` and the card action bar are hidden, and the HTML draws the whole panel). Set `chrome = "card"` to wrap it in a standard widget card with a header and expand action.
+- **Auto-sizing**: omit `height` so the frame grows and shrinks with its content (up to 6000 px), or set `height` / call `harumi.resize(height)` to pin it.
+- **SDK (`window.harumi`)**: `harumi.context` (including `activeRun` and `expanded`), `harumi.getOutput(path?)`, `harumi.getRuns()`, `harumi.onChange(cb)`, `harumi.expand()`, `harumi.download(filename, data, mime?)` (both click-gated), plus `harumi.inputs.*` when `capabilities` includes `"inputs"` and `harumi.run({ inputs })` when it includes `"run"`. `window.Chart` (Chart.js 4) is preloaded.
+- **Theme & starter classes**: style with CSS variables (`var(--foreground)`, `--border`, etc.) and starter classes (`h-panel`, `h-row`, `h-field`, `h-label`, `h-hint`, `h-value`, `h-input`, `h-slider`, `h-button`, `h-note`), plus `h-flow`, `h-card`, and `h-cell` for gap-free wrapping layouts (`--h-grow`, `--h-basis`).
 
 ## Datasets, metrics, and the clock
 

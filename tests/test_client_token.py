@@ -19,13 +19,9 @@ TOKEN = "ci-token-SECRET-0123456789"
 
 
 @pytest.fixture(autouse=True)
-def home(tmp_path, monkeypatch):
+def home(tmp_path, isolate_harumi_home):
     """A throwaway home with no login in it at all: a token must be enough on its own."""
-    monkeypatch.setattr("harumi.config.HARUMI_HOME", tmp_path / "home")
-    monkeypatch.setattr("harumi.config._ACTIVE_ENV", None)
-    for var in ("HARUMI_ENV", "HARUMI_API_URL", "HARUMI_GIT_URL", "HARUMI_ORG"):
-        monkeypatch.delenv(var, raising=False)
-    return tmp_path / "home"
+    return isolate_harumi_home(tmp_path / "home")
 
 
 class Server:
@@ -203,7 +199,7 @@ def test_a_stored_api_url_cannot_redirect_a_token_to_another_host(home):
     server.client().get_profile()
 
     assert server.requests[0].url.host != "stored.example"
-    assert server.requests[0].url.host == "api-gcp.harumi.io"
+    assert server.requests[0].url.host == "api.harumi.io"
 
 
 def test_a_stored_organization_is_not_attached_to_a_token(home):
@@ -256,5 +252,5 @@ def test_a_stored_platform_url_is_not_read_either(home):
 
     client = Server().client()
 
-    assert client.config.platform_url == "https://app-gcp.harumi.io"
+    assert client.config.platform_url == "https://app.harumi.io"
 

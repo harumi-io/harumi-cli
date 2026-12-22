@@ -255,7 +255,7 @@ def api(monkeypatch) -> FakeApi:
         # self-hosted stack and silently drop the hint the tests below assert on. The
         # MockTransport routes on the path only, so nothing leaves the process.
         return Client(
-            api_url="https://api-gcp.harumi.io/api",
+            api_url="https://api.harumi.io/api",
             git_url=git_url,
             org_id=org,
             transport=transport,
@@ -383,7 +383,7 @@ def test_a_connection_failure_is_an_error_message_not_a_traceback(monkeypatch, b
         "_get_client",
         # Stock host so the status hint is shown; see the `api` fixture.
         lambda api_url=None, git_url=None, org=None: Client(
-            api_url="https://api-gcp.harumi.io/api", transport=httpx.MockTransport(refuse)
+            api_url="https://api.harumi.io/api", transport=httpx.MockTransport(refuse)
         ),
     )
 
@@ -391,7 +391,7 @@ def test_a_connection_failure_is_an_error_message_not_a_traceback(monkeypatch, b
 
     assert result.exit_code == 1
     assert "Couldn't connect to Harumi" in result.output
-    assert "https://status-gcp.harumi.io" in result.output
+    assert "https://status.harumi.io" in result.output
     assert not isinstance(result.exception, httpx.HTTPError)
 
 
@@ -418,7 +418,7 @@ def test_status_lists_services_and_exits_zero_when_all_are_up(monkeypatch):
     result = runner.invoke(cli.app, ["status"])
 
     assert result.exit_code == 0
-    assert seen == ["https://status-gcp.harumi.io/api/v1/endpoints/statuses"]
+    assert seen == ["https://status.harumi.io/api/v1/endpoints/statuses"]
     assert "API" in result.output and "Database" in result.output
     assert "down" not in result.output
 
@@ -482,14 +482,14 @@ def test_a_non_string_status_or_api_url_in_config_json_does_not_crash_the_error_
     path.write_text(json.dumps({"status_url": 5, "api_url": ["x"], "platform_url": 7, "git_url": {}, "org_id": 3}))
 
     err = ApiUnreachableError("Could not reach harumi-api: x")
-    assert "status-gcp.harumi.io" in cli._format_api_error(err)
+    assert "status.harumi.io" in cli._format_api_error(err)
     # Config.load and the platform URL read the same file and must not crash either.
     from harumi.config import Config, active_platform_url
 
     config = Config.load()
-    assert config.api_url == "https://api-gcp.harumi.io/api"
+    assert config.api_url == "https://api.harumi.io/api"
     assert config.org_id is None
-    assert active_platform_url() == "https://app-gcp.harumi.io"
+    assert active_platform_url() == "https://app.harumi.io"
 
 
 @pytest.mark.parametrize("value", [["staging"], {"a": 1}, 5, True])
@@ -832,7 +832,10 @@ def test_import_writes_a_minimal_manifest_when_the_folder_has_none(api, git_ops,
     result = runner.invoke(cli.app, ["import", str(folder)])
 
     assert result.exit_code == 0, result.output
-    assert "or_python_small" in (folder / "harumi.toml").read_text()
+    manifest_text = (folder / "harumi.toml").read_text()
+    assert "or_python_small" in manifest_text
+    assert "[output]" in manifest_text
+    assert 'dir = "output"' in manifest_text
     assert git_ops["push_folder"][0]["folder"] == folder
     assert (folder / ".harumi" / "config.json").exists()
 
@@ -984,6 +987,81 @@ def test_start_dispatches_to_new_when_the_user_has_nothing_yet(api, git_ops, tmp
 
     assert result.exit_code == 0, result.output
     assert (tmp_path / "widget" / ".harumi" / "config.json").exists()
+
+
+def test_start_folder_upload_asks_workspace_and_uploads_to_chosen_org(api, git_ops, tmp_path):
+    from harumi.config import Config, save_git_token
+
+    folder = tmp_path / "solver"
+    folder.mkdir()
+    (folder / "main.py").write_text("print(1)\n")
+    save_git_token("gitea-token", username="dev@harumi.test")
+    api.route("GET", "/api/users/organizations", [{"id": "org-1", "business_name": "Acme", "role": "owner"}])
+    api.route(
+        "GET",
+        "/api/billing/entitlement/me",
+        _entitlement_body(
+            personal_active=False,
+            orgs=[{"customer_id": "org-1", "name": "Acme", "active": True, "tier": "enterprise", "reason": None}],
+        ),
+    )
+    api.route("POST", "/api/projects", {"id": "proj-org", "name": "solver", "customer_id": "org-1", "notebook_ids": []})
+    _route_project_repo(api, "proj-org", "solver")
+
+    result = runner.invoke(cli.app, ["start"], input=f"2\n{folder}\n1\n")
+
+    assert result.exit_code == 0, result.output
+    assert api.body_for("POST", "/api/projects") == {"name": "solver", "customer_id": "org-1"}
+    assert len(git_ops["push_folder"]) == 1
+    assert Config.load().org_id is None
+
+
+def test_start_folder_upload_interactive_can_choose_personal_over_configured_org(
+    api, git_ops, tmp_path, at_a_terminal, monkeypatch
+):
+    from harumi.config import Config, save_git_token
+
+    Config.load().save_org_id("org-1")
+    folder = tmp_path / "solver"
+    folder.mkdir()
+    (folder / "main.py").write_text("print(1)\n")
+    save_git_token("gitea-token", username="dev@harumi.test")
+    api.route("GET", "/api/users/organizations", [{"id": "org-1", "business_name": "Acme", "role": "owner"}])
+    api.route("GET", "/api/billing/entitlement/me", _entitlement_body(personal_active=True))
+    api.route("POST", "/api/projects", {"id": "proj-pers", "name": "My Solver", "customer_id": None, "notebook_ids": []})
+    _route_project_repo(api, "proj-pers", "my-solver")
+
+    menus = []
+
+    def fake_select(message, options, *, flag=None, default=None):
+        menus.append({"message": message, "options": [o.value for o in options], "default": default})
+        return "2" if len(menus) == 1 else cli.PERSONAL_WORKSPACE
+
+    monkeypatch.setattr(cli.interactive, "select", fake_select)
+
+    result = runner.invoke(cli.app, ["start"], input=f"{folder}\nMy Solver\ny\n")
+
+    assert result.exit_code == 0, result.output
+    assert menus[1]["options"] == ["org-1", cli.PERSONAL_WORKSPACE]
+    assert menus[1]["default"] == "org-1"
+    assert api.body_for("POST", "/api/projects") == {"name": "My Solver"}
+    assert Config.load().org_id == "org-1"
+
+
+def test_start_folder_upload_backs_out_cleanly_from_workspace_menu(api, git_ops, tmp_path, at_a_terminal, monkeypatch):
+    folder = tmp_path / "solver"
+    folder.mkdir()
+    (folder / "main.py").write_text("print(1)\n")
+    api.route("GET", "/api/users/organizations", [{"id": "org-1", "business_name": "Acme", "role": "owner"}])
+
+    answers = iter(["2", None])
+    monkeypatch.setattr(cli.interactive, "select", lambda *a, **k: next(answers))
+
+    result = runner.invoke(cli.app, ["start"], input=f"{folder}\n")
+
+    assert result.exit_code == 0, result.output
+    assert not any(r.method == "POST" for r in api.requests)
+    assert git_ops["push_folder"] == []
 
 
 # ---------------------------------------------------------------------------

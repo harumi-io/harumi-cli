@@ -105,7 +105,7 @@ The CLI ships two built-in environments. Each is backed by its **own Supabase**,
 
 | Env | API | Harumi Git | Access |
 |---|---|---|---|
-| `production` (default) | `https://api-gcp.harumi.io/api` | `https://git-gcp.harumi.io` | public |
+| `production` (default) | `https://api.harumi.io/api` | `https://git.harumi.io` | public |
 | `staging` | `https://api-gcp.dev.harumi.io/api` | `https://git-gcp.dev.harumi.io` | internal, behind **Google IAP** |
 
 ```bash

@@ -29,7 +29,7 @@
     harumi secrets list|set|rm [--project <id>]
     harumi memories list|add|edit|rm [--project <id>]
     harumi issues list|view|create|edit|move|close|reopen|comment [--project <id>]
-    harumi org list|create|rename|use|rm|members|invite|role|rm-member|leave
+    harumi org list|create|rename|use|rm|members|roles|invite|role|rm-member|leave
     harumi org invitations [accept|decline]
 
 Names removed in 1.0.0 (`push`, `repo`, `outputs`, `projects create`, `config
@@ -172,6 +172,7 @@ from rich.table import Table
 from rich.text import Text
 
 from harumi import __version__, auth, iap, interactive, json_out, models, quickstart, update
+from harumi import hooks as hooks_mod
 from harumi import skills as skills_mod
 from harumi.client import Client, upload_is_staged
 from harumi.file_sync_cap import (
@@ -2138,6 +2139,89 @@ def agent_skills_install(
 
 
 # ---------------------------------------------------------------------------
+# harumi agent-hooks — install/remove local IDE conversation-sync hooks
+# ---------------------------------------------------------------------------
+
+agent_hooks_app = _typer(
+    help="Install conversation-sync hooks for local AI coding agents (Claude Code, Codex, OpenCode).",
+    no_args_is_help=True,
+)
+app.add_typer(agent_hooks_app, name="agent-hooks")
+
+
+@agent_hooks_app.command("install")
+def agent_hooks_install(
+    agent: Optional[list[str]] = typer.Option(
+        None,
+        "--agent",
+        "-a",
+        help=f"Target agent(s): {', '.join(hooks_mod.HOOK_AGENTS)}. Default: auto-detect.",
+    ),
+    dry_run: bool = typer.Option(
+        False, "--dry-run", help="Print the config files that would be updated without writing."
+    ),
+) -> None:
+    """Register session hooks so linked projects automatically sync local coding sessions."""
+    try:
+        results = hooks_mod.install_hooks(agent_keys=agent, dry_run=dry_run)
+    except ValueError as exc:
+        _fail(escape(str(exc)))
+        return
+    for name, path, changed in results:
+        where = escape(_under_home(path))
+        if dry_run:
+            verb = "Would install" if changed else "Already installed"
+            console.print(f"[dim]{verb}:[/dim] {escape(name)} -> {where}", soft_wrap=True)
+        elif changed:
+            console.print(f"[bold green]Installed[/bold green] hook for {escape(name)} in {where}", soft_wrap=True)
+        else:
+            console.print(f"[dim]Already installed[/dim] for {escape(name)} in {where}", soft_wrap=True)
+
+
+@agent_hooks_app.command("uninstall")
+def agent_hooks_uninstall(
+    agent: Optional[list[str]] = typer.Option(
+        None,
+        "--agent",
+        "-a",
+        help=f"Target agent(s): {', '.join(hooks_mod.HOOK_AGENTS)}. Default: all.",
+    ),
+    dry_run: bool = typer.Option(
+        False, "--dry-run", help="Print the config files that would be updated without writing."
+    ),
+) -> None:
+    """Remove Harumi conversation-sync hooks from local AI coding agents."""
+    try:
+        results = hooks_mod.uninstall_hooks(agent_keys=agent, dry_run=dry_run)
+    except ValueError as exc:
+        _fail(escape(str(exc)))
+        return
+    for name, path, changed in results:
+        where = escape(_under_home(path))
+        if dry_run:
+            verb = "Would remove" if changed else "Not installed"
+            console.print(f"[dim]{verb}:[/dim] {escape(name)} ({where})", soft_wrap=True)
+        elif changed:
+            console.print(f"[bold green]Removed[/bold green] hook for {escape(name)} from {where}", soft_wrap=True)
+        else:
+            console.print(f"[dim]Not installed[/dim] for {escape(name)}", soft_wrap=True)
+
+
+@agent_hooks_app.command("status")
+def agent_hooks_status(
+    as_json: bool = _JSON,
+) -> None:
+    """Show which local AI coding agents have Harumi conversation-sync hooks installed."""
+    statuses = hooks_mod.hook_statuses()
+    if as_json:
+        _emit_json([{"agent": s.agent, "installed": s.installed, "detected": s.detected, "path": str(s.path)} for s in statuses])
+        return
+    for s in statuses:
+        state = "[green]installed[/green]" if s.installed else ("[dim]not installed[/dim]" if s.detected else "[dim]not detected[/dim]")
+        console.print(f"{escape(s.agent)}: {state} ({escape(_under_home(s.path))})", soft_wrap=True)
+
+
+# ---------------------------------------------------------------------------
 # harumi skills — the platform's skill library, and the project's own skills
 # ---------------------------------------------------------------------------
 
@@ -2265,6 +2349,231 @@ def skills_add(
         "Commit and push it so the project's assistant can use it:\n  "
         + escape(f"cd {root} && git add {rel} && git commit -m \"Install {slug} skill\" && git push harumi"),
         soft_wrap=True,
+    )
+
+
+# ---------------------------------------------------------------------------
+# harumi packages — kernel libraries and solvers in harumi.toml
+# ---------------------------------------------------------------------------
+
+packages_app = _typer(
+    help="Inspect and configure kernel libraries and packages (`[packages]` in harumi.toml).",
+    no_args_is_help=True,
+)
+app.add_typer(packages_app, name="packages")
+
+_PACKAGES_PROJECT = typer.Option(
+    None,
+    "--project",
+    "-p",
+    help="Project id. Uses the .harumi binding if omitted; at a terminal with neither, you pick from a list.",
+)
+_PKG_NAME_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?")
+
+
+def _canonical_pkg_name(spec: str) -> str:
+    m = _PKG_NAME_RE.match(spec.strip())
+    raw = m.group(0) if m else spec.strip()
+    return re.sub(r"[-_.]+", "-", raw).lower()
+
+
+@packages_app.command("catalog")
+@_handle_errors
+def packages_catalog(
+    category: Optional[str] = typer.Option(None, "--category", help="Filter by category (solvers, data, visualization, export, geo)."),
+    query: Optional[str] = typer.Option(None, "--query", "-q", help="Filter by package name, label, or description."),
+    as_json: bool = _JSON,
+    api_url: Optional[str] = _API_URL,
+    org: Optional[str] = _ORG,
+) -> None:
+    """List curated solvers and Python libraries available for project kernels."""
+    client = _get_client(api_url=api_url, org=org)
+    items = client.list_package_catalog()
+    if category:
+        items = [p for p in items if p.category.lower() == category.lower()]
+    if query:
+        needle = query.lower()
+        items = [
+            p for p in items
+            if needle in p.name.lower() or needle in p.label.lower() or needle in p.description.lower()
+        ]
+    if as_json:
+        _emit_json([json_out.package_catalog(p) for p in items])
+        return
+    if not items:
+        console.print("No matching kernel packages found.")
+        return
+    table = Table("name", "label", "category", "default", "description")
+    table.columns[0].no_wrap = True
+    for p in items:
+        default_label = "yes" if p.default_in_base else (f"kernel:{p.requires_kernel_family}" if p.requires_kernel_family else "optional")
+        table.add_row(_cell(p.name), _cell(p.label), _cell(p.category), _cell(default_label), _cell(p.description))
+    console.print(table)
+
+
+@packages_app.command("list")
+@_handle_errors
+def packages_list(
+    ref: Optional[str] = typer.Option(None, "--ref", help="Git ref (branch, tag, or commit). Defaults to the live branch."),
+    project: Optional[str] = _PACKAGES_PROJECT,
+    as_json: bool = _JSON,
+    api_url: Optional[str] = _API_URL,
+    org: Optional[str] = _ORG,
+) -> None:
+    """Show the project's configured kernel and active `[packages]`."""
+    project_id = _resolve_project(project, api_url=api_url, org=org)
+    client = _get_client(api_url=api_url, org=org)
+    cfg = client.get_project_packages(project_id, ref=ref)
+    if as_json:
+        _emit_json(json_out.project_packages(cfg))
+        return
+    mode = "custom ([packages] in harumi.toml)" if cfg.customized else "default kernel image"
+    console.print(f"Kernel: [bold]{escape(cfg.kernel_spec)}[/bold]  |  Mode: [bold]{escape(mode)}[/bold]  |  Ref: {escape(cfg.ref)}")
+    if not cfg.packages:
+        console.print("[dim]No packages selected (isolated bare Python environment).[/dim]")
+        return
+    for pkg in cfg.packages:
+        console.print(f"  • {escape(pkg)}")
+
+
+@packages_app.command("add")
+@_handle_errors
+def packages_add(
+    package: list[str] = typer.Argument(..., help="One or more PyPI package specs (e.g. ortools, polars>=1.0)."),
+    kernel: Optional[str] = typer.Option(None, "--kernel", "-k", help="Also set `[run].kernel` in harumi.toml."),
+    branch: Optional[str] = typer.Option(None, "--branch", "-b", help="Branch to commit to (defaults to live branch)."),
+    message: Optional[str] = typer.Option(None, "--message", "-m", help="Commit message."),
+    project: Optional[str] = _PACKAGES_PROJECT,
+    as_json: bool = _JSON,
+    api_url: Optional[str] = _API_URL,
+    org: Optional[str] = _ORG,
+) -> None:
+    """Add or update packages in `[packages]` and commit `harumi.toml`."""
+    project_id = _resolve_project(project, api_url=api_url, org=org)
+    client = _get_client(api_url=api_url, org=org)
+    current = client.get_project_packages(project_id, ref=branch)
+    merged = list(current.packages)
+    for raw in package:
+        canon = _canonical_pkg_name(raw)
+        merged = [p for p in merged if _canonical_pkg_name(p) != canon]
+        merged.append(raw.strip())
+    res = client.update_project_packages(
+        project_id,
+        packages=merged,
+        kernel_spec=kernel,
+        branch=branch,
+        commit_message=message,
+    )
+    if as_json:
+        _emit_json(json_out.project_packages_update(res))
+        return
+    console.print(
+        f"[bold green]Updated[/bold green] kernel [bold]{escape(res.kernel_spec)}[/bold] "
+        f"({len(res.packages)} packages) on [bold]{escape(res.branch)}[/bold]."
+    )
+
+
+@packages_app.command("rm")
+@_handle_errors
+def packages_rm(
+    package: list[str] = typer.Argument(..., help="One or more package names to remove."),
+    kernel: Optional[str] = typer.Option(None, "--kernel", "-k", help="Also set `[run].kernel` in harumi.toml."),
+    branch: Optional[str] = typer.Option(None, "--branch", "-b", help="Branch to commit to (defaults to live branch)."),
+    message: Optional[str] = typer.Option(None, "--message", "-m", help="Commit message."),
+    project: Optional[str] = _PACKAGES_PROJECT,
+    as_json: bool = _JSON,
+    api_url: Optional[str] = _API_URL,
+    org: Optional[str] = _ORG,
+) -> None:
+    """Remove packages from `[packages]` and commit `harumi.toml`."""
+    project_id = _resolve_project(project, api_url=api_url, org=org)
+    client = _get_client(api_url=api_url, org=org)
+    current = client.get_project_packages(project_id, ref=branch)
+    drop = {_canonical_pkg_name(p) for p in package}
+    kept = [p for p in current.packages if _canonical_pkg_name(p) not in drop]
+    if len(kept) == len(current.packages):
+        _fail("None of the specified packages are currently active in this project.")
+        return
+    res = client.update_project_packages(
+        project_id,
+        packages=kept,
+        kernel_spec=kernel,
+        branch=branch,
+        commit_message=message,
+    )
+    if as_json:
+        _emit_json(json_out.project_packages_update(res))
+        return
+    console.print(
+        f"[bold green]Updated[/bold green] kernel [bold]{escape(res.kernel_spec)}[/bold] "
+        f"({len(res.packages)} packages) on [bold]{escape(res.branch)}[/bold]."
+    )
+
+
+@packages_app.command("set")
+@_handle_errors
+def packages_set(
+    package: Optional[list[str]] = typer.Argument(None, help="Exact list of packages to keep active."),
+    empty: bool = typer.Option(False, "--empty", help="Set an empty package list (isolated bare Python)."),
+    kernel: Optional[str] = typer.Option(None, "--kernel", "-k", help="Also set `[run].kernel` in harumi.toml."),
+    branch: Optional[str] = typer.Option(None, "--branch", "-b", help="Branch to commit to (defaults to live branch)."),
+    message: Optional[str] = typer.Option(None, "--message", "-m", help="Commit message."),
+    project: Optional[str] = _PACKAGES_PROJECT,
+    as_json: bool = _JSON,
+    api_url: Optional[str] = _API_URL,
+    org: Optional[str] = _ORG,
+) -> None:
+    """Replace `[packages].include` with an exact list (or `--empty`) and commit."""
+    chosen = list(package or [])
+    if empty and chosen:
+        _fail("Pass package names OR --empty, not both.")
+        return
+    if not empty and not chosen:
+        _fail("Pass at least one package name, or --empty for bare Python.")
+        return
+    project_id = _resolve_project(project, api_url=api_url, org=org)
+    client = _get_client(api_url=api_url, org=org)
+    res = client.update_project_packages(
+        project_id,
+        packages=chosen,
+        kernel_spec=kernel,
+        branch=branch,
+        commit_message=message,
+    )
+    if as_json:
+        _emit_json(json_out.project_packages_update(res))
+        return
+    console.print(
+        f"[bold green]Set[/bold green] {len(res.packages)} package(s) on [bold]{escape(res.branch)}[/bold]."
+    )
+
+
+@packages_app.command("reset")
+@_handle_errors
+def packages_reset(
+    kernel: Optional[str] = typer.Option(None, "--kernel", "-k", help="Also set `[run].kernel` in harumi.toml."),
+    branch: Optional[str] = typer.Option(None, "--branch", "-b", help="Branch to commit to (defaults to live branch)."),
+    message: Optional[str] = typer.Option(None, "--message", "-m", help="Commit message."),
+    project: Optional[str] = _PACKAGES_PROJECT,
+    as_json: bool = _JSON,
+    api_url: Optional[str] = _API_URL,
+    org: Optional[str] = _ORG,
+) -> None:
+    """Remove `[packages]` from `harumi.toml` so runs use the default kernel image."""
+    project_id = _resolve_project(project, api_url=api_url, org=org)
+    client = _get_client(api_url=api_url, org=org)
+    res = client.update_project_packages(
+        project_id,
+        reset_packages=True,
+        kernel_spec=kernel,
+        branch=branch,
+        commit_message=message,
+    )
+    if as_json:
+        _emit_json(json_out.project_packages_update(res))
+        return
+    console.print(
+        f"[bold green]Reset[/bold green] `[packages]` to the default kernel image on [bold]{escape(res.branch)}[/bold]."
     )
 
 
@@ -2508,10 +2817,51 @@ def link(
 
 _DEFAULT_HARUMI_TOML = """\
 # harumi.toml — how Harumi runs this project.
-# Committed alongside your code: a run is whatever this file says, on the live branch.
+# Committed alongside your code: a run is whatever this file says, on the live branch (main).
+
 [run]
+# Command Harumi executes for each run.
 command = "python main.py"
+
+# Compute kernel: sets CPU/RAM and the solver image.
+# One of: or_python_small | or_python_medium | or_python_large | or_python_xlarge
+# (or a gurobi_python_* spec for licensed Gurobi solves).
 kernel = "or_python_small"
+
+[output]
+# Directory Harumi collects run outputs from (defaults to "output").
+# Write output/output.json here to populate dashboard/*.toml widgets and [[output.kpi]].
+dir = "output"
+
+# [[output.kpi]]
+# Optional KPIs read from output/output.json for comparing runs and branches.
+# key       = "objective"       # dotted path into output/output.json
+# label     = "Total cost"      # optional; defaults to key
+# direction = "min"             # min | max | none
+# unit      = "USD"             # optional
+# primary   = true              # at most one; decides the winner
+
+# [[inputs]]
+# Optional typed run parameters exposed in dashboard controls and the Run dialog.
+# Scalar values are written to inputs/params.json and $HARUMI_INPUT_<NAME>.
+# name    = "demand_multiplier" # number|integer|boolean|enum|string|date|json|file|table
+# type    = "number"
+# default = 1.0
+# min     = 0.5
+# max     = 2.0
+
+# [app]
+# App (Streamlit) entrypoint, served from the live branch.
+# entrypoint = "app.py"
+
+# [datasource]
+# Read-only SQL materialized to CSVs (default data/<name>.csv) before each run.
+# dir = "data"
+#
+# [[datasource.query]]
+# name       = "shifts"                      # -> data/shifts.csv
+# datasource = "AFM"                         # a connection configured on the project
+# query      = "SELECT id, start_at FROM shifts"
 """
 
 
@@ -3108,6 +3458,63 @@ def _clone_impl(
 # harumi start — the one entry point for "how do I begin"
 # ---------------------------------------------------------------------------
 
+def _ask_upload_workspace(client) -> Optional[tuple[bool, Optional[str]]]:
+    """Ask which workspace to upload into (an organization or personal), if there is a choice.
+
+    Returns ``(personal, org_id)`` or ``None`` if the user backed out. When the
+    account belongs to no organizations (or the list cannot be fetched), personal
+    is the only workspace so nothing is asked.
+    """
+    list_orgs = getattr(client, "list_organizations", None)
+    if list_orgs is None:
+        return False, None
+    try:
+        orgs = list_orgs()
+    except (CredentialsLockError, NotAuthenticatedError, ApiUnreachableError):
+        raise
+    except HarumiError:
+        return False, None
+    if not orgs:
+        return False, None
+
+    current_org = client.config.org_id
+    default_value = (
+        current_org
+        if current_org and any(o.id == current_org for o in orgs)
+        else PERSONAL_WORKSPACE
+    )
+    if interactive.is_interactive():
+        picked = interactive.select(
+            "Which workspace do you want to upload to?",
+            _workspace_options(orgs),
+            default=default_value,
+        )
+        if picked is None:
+            return None
+    else:
+        console.print("[bold]Which workspace do you want to upload to?[/bold]\n")
+        for idx, org in enumerate(orgs, 1):
+            role = org.role_name or org.role
+            suffix = f" ({role})" if role else ""
+            console.print(f"  {idx}. {escape(_printable(org.business_name))}{suffix}")
+        personal_num = len(orgs) + 1
+        console.print(f"  {personal_num}. Personal workspace")
+        valid = {str(idx): org.id for idx, org in enumerate(orgs, 1)}
+        valid[str(personal_num)] = PERSONAL_WORKSPACE
+        default_num = next(
+            (str(idx) for idx, org in enumerate(orgs, 1) if org.id == current_org),
+            str(personal_num),
+        )
+        picked_num = ""
+        while picked_num not in valid:
+            picked_num = typer.prompt(f"Workspace (1-{personal_num})", default=default_num)
+        picked = valid[picked_num]
+
+    if picked == PERSONAL_WORKSPACE:
+        return True, None
+    return False, str(picked)
+
+
 @app.command()
 @_handle_errors
 def start() -> None:
@@ -3138,14 +3545,13 @@ def start() -> None:
         choice = ""
         while choice not in {"1", "2", "3"}:
             choice = typer.prompt("Choice (1/2/3)")
-    if choice in {"1", "2"}:
-        # Both create a project in the configured org (or Personal): check
-        # that workspace before asking for a name or path. Cloning (3) stays
-        # open: a read-only project can still be fetched.
-        client = _get_client()
-        _require_entitled_workspace(client, client.config.org_id)
 
     if choice == "1":
+        # Creating a project in the configured org (or Personal): check
+        # that workspace before asking for a name. Cloning (3) stays open:
+        # a read-only project can still be fetched.
+        client = _get_client()
+        _require_entitled_workspace(client, client.config.org_id)
         name = _ask_project_name(None)
         _new_impl(
             name=name,
@@ -3159,15 +3565,20 @@ def start() -> None:
         )
     elif choice == "2":
         path_str = typer.prompt("Path to the folder", default=".")
+        client = _get_client()
+        workspace = _ask_upload_workspace(client)
+        if workspace is None:
+            return
+        personal, chosen_org = workspace
         _push_impl(
             path=Path(path_str),
             project_name=None,
             from_git=None,
             bind=True,
-            personal=False,
+            personal=personal,
             api_url=None,
             git_url=None,
-            org=None,
+            org=chosen_org,
         )
     else:
         _clone_impl(project=None, dir=None, api_url=None, git_url=None, org=None)
@@ -6676,6 +7087,81 @@ def memories_rm(
     console.print(f"[bold red]Deleted[/bold red] memory [bold]{memory.id}[/bold].")
 
 
+@memories_app.command("sync")
+@_handle_errors
+def memories_sync(
+    agent: str = typer.Option(..., "--agent", "-a", help=f"Source agent: {', '.join(hooks_mod.SOURCE_AGENTS)}."),
+    transcript: Optional[Path] = typer.Option(None, "--transcript", help="Path to the session transcript file."),
+    session_id: Optional[str] = typer.Option(None, "--session-id", help="External session identifier."),
+    cwd: Optional[Path] = typer.Option(None, "--cwd", help="Working directory used to resolve .harumi/config.json."),
+    use_stdin: bool = typer.Option(False, "--stdin", help="Read the agent hook JSON payload from standard input."),
+    background: bool = typer.Option(False, "--background", help="Detach and return immediately (for IDE hooks)."),
+    project: Optional[str] = typer.Option(None, "--project", "-p", help="Project id. Uses the .harumi binding if omitted."),
+    as_json: bool = _JSON,
+    api_url: Optional[str] = _API_URL,
+    org: Optional[str] = _ORG,
+) -> None:
+    """Sync a local IDE agent session into project memories when auto_memories is enabled."""
+    if agent not in hooks_mod.SOURCE_AGENTS:
+        _fail(f"Invalid --agent {agent!r}. Use one of: {', '.join(hooks_mod.SOURCE_AGENTS)}.")
+        return
+
+    raw_stdin: Optional[str] = None
+    payload: Optional[dict[str, Any]] = None
+    if use_stdin:
+        raw_stdin = sys.stdin.read()
+        if raw_stdin.strip():
+            try:
+                parsed = json.loads(raw_stdin)
+            except json.JSONDecodeError:
+                _fail("Invalid JSON on stdin.")
+                return
+            if isinstance(parsed, dict):
+                payload = parsed
+
+    if background:
+        hooks_mod.spawn_background_sync(
+            source_agent=agent,
+            raw_stdin=raw_stdin,
+            session_id=session_id,
+            transcript_path=transcript,
+            cwd=cwd,
+            project_id=project,
+            api_url=api_url,
+            org=org,
+        )
+        if as_json:
+            _emit_json({"status": "queued"})
+        return
+
+    resolved_cwd = cwd or (Path(str(payload["cwd"])).expanduser() if payload and payload.get("cwd") else Path.cwd())
+    resolved_project = hooks_mod.resolve_project_for_dir(resolved_cwd, project)
+    if not resolved_project:
+        if as_json:
+            _emit_json({"status": "unlinked"})
+        return
+
+    if not auth.has_session():
+        if as_json:
+            _emit_json({"status": "unauthenticated", "project_id": resolved_project})
+        return
+
+    client = _get_client(api_url=api_url, org=org)
+    result = hooks_mod.sync_conversation(
+        source_agent=agent,
+        session_id=session_id,
+        transcript_path=transcript,
+        payload=payload,
+        cwd=resolved_cwd,
+        project_id=resolved_project,
+        client=client,
+    )
+    if as_json:
+        _emit_json(result)
+        return
+    console.print(f"Sync {escape(result['status'])} for project {escape(resolved_project[:8])}.")
+
+
 # ---------------------------------------------------------------------------
 # harumi org
 # ---------------------------------------------------------------------------
@@ -6687,23 +7173,60 @@ app.add_typer(org_app, name="org")
 org_app.command("use")(org_use)
 
 
-_ORG_ROLES = ("admin", "member", "viewer")  # "owner" is the creator's alone; see `_check_org_role`
+_ORG_ROLES = ("admin", "member", "viewer")  # "owner" is the creator's alone; see `_resolve_org_roles`
 
 
-def _check_org_role(role: str) -> str:
-    """The role to send: lower-cased, and one the server will take, or a refusal before any request."""
-    wanted = role.strip().lower()
-    if wanted == "owner":
-        _fail(
-            "The owner role can't be given: an organization has one owner, the person who created it. "
-            "Transfer ownership from the organization's settings in the web app."
-        )
-    if wanted in _ORG_ROLES:
-        return wanted
-    close = difflib.get_close_matches(wanted, _ORG_ROLES, n=1, cutoff=0.5)
-    hint = f" Did you mean {close[0]}?" if close else ""
-    _fail(f"Unknown role {escape(repr(role))}.{hint} Use one of: {', '.join(_ORG_ROLES)}.")
-    return wanted
+def _resolve_org_roles(client: Client, org_id: str, requested: list[str]) -> tuple[Optional[str], Optional[list[str]], str]:
+    """Turn requested `--role` values into `(legacy_role, role_ids, display_label)`.
+
+    A single built-in preset (`admin`, `member`, `viewer`) stays on the legacy `role`
+    field with no extra request. Multiple roles or custom role names/ids are resolved
+    against `GET /users/organizations/{org_id}/roles` into `role_ids`.
+    """
+    cleaned = [r.strip() for r in requested if r.strip()]
+    if not cleaned:
+        _fail("Pass at least one role with [bold]--role[/bold]. See them with [bold]harumi org roles[/bold].")
+    for raw in cleaned:
+        if raw.lower() == "owner":
+            _fail(
+                "The owner role can't be given: an organization has one owner, the person who created it. "
+                "Transfer ownership from the organization's settings in the web app."
+            )
+    if len(cleaned) == 1 and cleaned[0].lower() in _ORG_ROLES:
+        wanted = cleaned[0].lower()
+        return wanted, None, wanted
+
+    available = [r for r in client.list_organization_roles(org_id) if not r.is_everyone]
+    matched = []
+    seen_ids: set[str] = set()
+    for raw in cleaned:
+        low = raw.lower()
+        if low in ("@everyone", "everyone"):
+            _fail("The @everyone role applies to every member automatically and can't be assigned manually.")
+        by_name = [r for r in available if r.name.lower() == low]
+        candidates = by_name or [r for r in available if r.id.lower().startswith(low)]
+        if len(candidates) == 1:
+            role_obj = candidates[0]
+        elif len(candidates) > 1:
+            names = ", ".join(f"{_printable(r.name)} ({r.id[:8]})" for r in candidates)
+            _fail(f"'{escape(raw)}' matches more than one role: {escape(names)}. Use more of the id.")
+        else:
+            known = ", ".join(_printable(r.name) for r in available)
+            close = difflib.get_close_matches(low, [r.name.lower() for r in available], n=1, cutoff=0.5)
+            hint = f" Did you mean {escape(next(r.name for r in available if r.name.lower() == close[0]))}?" if close else ""
+            _fail(f"Unknown role {escape(repr(raw))}.{hint} Available roles: {escape(known) or 'none'}.")
+        if role_obj.id not in seen_ids:
+            seen_ids.add(role_obj.id)
+            matched.append(role_obj)
+    return None, [r.id for r in matched], _printable(", ".join(r.name for r in matched))
+
+
+def _member_role_label(m) -> str:
+    if getattr(m, "is_owner", False) or m.role == "owner":
+        return "owner"
+    if getattr(m, "roles", None):
+        return _printable(", ".join(r.name for r in m.roles))
+    return _printable(m.role)
 
 
 _DESTRUCTIVE_MIN_PREFIX = 8  # a first UUID group: enough that a slip or a stray "9" names nothing
@@ -6781,12 +7304,12 @@ def _member_choice(client: Client, org_id: str, typed: Optional[str], action: st
     members = client.list_organization_members(org_id)
     if typed is not None:
         return _find_member(members, typed, min_prefix=_DESTRUCTIVE_MIN_PREFIX if destructive else 1)
-    changeable = [m for m in members if m.role != "owner"]  # the owner can be neither demoted nor removed
+    changeable = [m for m in members if not getattr(m, "is_owner", False) and m.role != "owner"]  # the owner can be neither demoted nor removed
     if not changeable:
         _fail("There is nobody else in this organization.")
     picked = interactive.select(
         f"Which member do you want to {action}?",
-        [interactive.Option(_member_label(m), str(m.user_id), hint=f"{m.role}{', invited' if m.pending else ''}  {str(m.user_id)[:8]}") for m in changeable],
+        [interactive.Option(_member_label(m), str(m.user_id), hint=f"{_member_role_label(m)}{', invited' if m.pending else ''}  {str(m.user_id)[:8]}") for m in changeable],
         flag="the MEMBER argument",
     )
     if picked is None:
@@ -6914,11 +7437,54 @@ def org_members(
         table.add_row(
             _cell(full or ""),
             _cell(m.email or ""),
-            _cell(m.role + (" (invited)" if m.pending else "")),
+            _cell(_member_role_label(m) + (" (invited)" if m.pending else "")),
             _cell(str(m.user_id)[:8]),
         )
     console.print(table)
     console.print(f"[dim]{escape(_printable(name))}. Change a role or remove someone by email or id.[/dim]")
+
+
+@org_app.command("roles")
+@_handle_errors
+def org_roles(
+    organization: Optional[str] = _ORG_ARG,
+    as_json: bool = _JSON,
+    api_url: Optional[str] = _API_URL,
+) -> None:
+    """List an organization's roles."""
+    client = _get_client(api_url=api_url)
+    if as_json and organization is None and not Config.load().org_id:
+        _fail("Pass the organization: [bold]harumi org roles <name> --json[/bold]. See yours with [bold]harumi org list[/bold].")
+    org_id, name = _org_choice(client, organization, "list the roles of")
+    roles = client.list_organization_roles(org_id)
+    if as_json:
+        _emit_json([json_out.organization_role(r) for r in roles])
+        return
+    if not roles:
+        console.print("No roles found.")
+        return
+
+    table = Table("role", "type", "members", "permissions", "id")
+    table.columns[4].no_wrap = True
+    for r in roles:
+        if r.is_everyone:
+            kind = "everyone"
+        elif r.is_administrator:
+            kind = "admin"
+        elif r.system_preset:
+            kind = "preset"
+        else:
+            kind = "custom"
+        perms = "all" if r.is_administrator else str(len(r.permissions))
+        table.add_row(
+            _cell(r.name + (" (default)" if r.is_default else "")),
+            _cell(kind),
+            _cell(r.member_count),
+            _cell(perms),
+            _cell(r.id[:8]),
+        )
+    console.print(table)
+    console.print(f"[dim]{escape(_printable(name))}. Assign roles with [bold]harumi org invite[/bold] or [bold]harumi org role[/bold].[/dim]")
 
 
 @org_app.command("invite")
@@ -6926,16 +7492,22 @@ def org_members(
 def org_invite(
     organization: str = typer.Argument(..., help="Organization name, or the start of its id."),
     email: str = typer.Option(..., "--email", help="Email of the person to invite."),
-    role: str = typer.Option("member", "--role", help="admin | member | viewer", autocompletion=_completing(_ORG_ROLES)),
+    role: list[str] = typer.Option(["member"], "--role", help="Role name or id (repeat for multiple; defaults to member).", autocompletion=_completing(_ORG_ROLES)),
     api_url: Optional[str] = _API_URL,
 ) -> None:
     """Invite a member to an organization."""
-    role = _check_org_role(role)
+    for raw in role:
+        if raw.strip().lower() == "owner":
+            _fail(
+                "The owner role can't be given: an organization has one owner, the person who created it. "
+                "Transfer ownership from the organization's settings in the web app."
+            )
     client = _get_client(api_url=api_url)
     org_id, _ = _org_choice(client, organization, "invite someone to")
-    client.invite_organization_member(org_id, email, role)
+    legacy_role, role_ids, label = _resolve_org_roles(client, org_id, role)
+    client.invite_organization_member(org_id, email, legacy_role, role_ids=role_ids)
     console.print(
-        f"[bold green]Invited[/bold green] {escape(email)} as [bold]{role}[/bold]. "
+        f"[bold green]Invited[/bold green] {escape(email)} as [bold]{escape(label)}[/bold]. "
         "[dim]They get an email to join, and can create an account first if they need one.[/dim]"
     )
 
@@ -6945,17 +7517,23 @@ def org_invite(
 def org_role(
     organization: str = typer.Argument(..., help="Organization name, or the start of its id."),
     member: Optional[str] = typer.Argument(None, help="Member's email, or the start of their id. Pick from a list if omitted."),
-    role: str = typer.Option(..., "--role", help="admin | member | viewer", autocompletion=_completing(_ORG_ROLES)),
+    role: list[str] = typer.Option(..., "--role", help="Role name or id (repeat for multiple).", autocompletion=_completing(_ORG_ROLES)),
     api_url: Optional[str] = _API_URL,
 ) -> None:
-    """Change a member's role."""
-    role = _check_org_role(role)
+    """Change a member's role(s)."""
+    for raw in role:
+        if raw.strip().lower() == "owner":
+            _fail(
+                "The owner role can't be given: an organization has one owner, the person who created it. "
+                "Transfer ownership from the organization's settings in the web app."
+            )
     client = _get_client(api_url=api_url)
     org_id, _ = _org_choice(client, organization, "change a member of")
+    legacy_role, role_ids, _ = _resolve_org_roles(client, org_id, role)
     target = _member_choice(client, org_id, member, "change")
     with _pointing_to("harumi org members"):
-        updated = client.update_organization_member_role(org_id, str(target.user_id), role)
-    console.print(f"[bold green]Updated[/bold green] {escape(_member_label(target))} to [bold]{updated.role}[/bold].")
+        updated = client.update_organization_member_role(org_id, str(target.user_id), legacy_role, role_ids=role_ids)
+    console.print(f"[bold green]Updated[/bold green] {escape(_member_label(target))} to [bold]{escape(_member_role_label(updated))}[/bold].")
 
 
 @org_app.command("rm-member")
@@ -7143,8 +7721,8 @@ _PANELS: dict[str, list[str]] = {
     # `examples` and `specs` are lists you look things up in before `new` and `run`, so they sit with them.
     "Get started": ["login", "start", "new", "import", "clone", "link", "examples"],
     "Run and results": ["run", "runs", "compare", "check", "specs", "usage"],
-    "Project": ["projects", "issues", "files", "dashboard", "share", "datasources", "tags", "schedules", "secrets", "memories", "skills"],
-    "Account and team": ["whoami", "logout", "profile", "keys", "org", "agent-skills"],
+    "Project": ["projects", "issues", "files", "dashboard", "share", "datasources", "tags", "schedules", "secrets", "memories", "skills", "packages"],
+    "Account and team": ["whoami", "logout", "profile", "keys", "org", "agent-skills", "agent-hooks"],
     "Help and updates": ["status", "whats-new"],
 }
 
@@ -7240,6 +7818,12 @@ _EXAMPLES: dict[str, list[tuple[str, str]]] = {
     "usage": [("harumi usage", "plan, weekly and monthly use"), ("harumi usage --json", "for scripts")],
     "dashboard validate": [("harumi dashboard validate", ""), ("harumi dashboard validate --latest", "also check paths against the last run")],
     "skills add": [("harumi skills add SLUG", "SLUG is from `skills library`")],
+    "packages catalog": [("harumi packages catalog", "list curated solvers and libraries"), ("harumi packages catalog --category solvers", "")],
+    "packages list": [("harumi packages list", "show current kernel and active packages")],
+    "packages add": [("harumi packages add ortools polars>=1.0", "add or update packages in harumi.toml")],
+    "packages rm": [("harumi packages rm geopandas", "remove a package from harumi.toml")],
+    "packages set": [("harumi packages set ortools pandas", "pin exact package list"), ("harumi packages set --empty", "bare Python environment")],
+    "packages reset": [("harumi packages reset", "use default pre-installed kernel image")],
     "agent-skills install": [("harumi agent-skills install", "every agent it finds"), ("harumi agent-skills install --agent cursor", ""), ("harumi agent-skills install --dry-run", "show, do not write")],
     "profile set": [("harumi profile set --first-name Ana --last-name Silva", ""), ('harumi profile set --bio ""', "an empty value clears it")],
     "projects rm": [("harumi projects rm PROJECT_ID", "moves it to the Trash"), ("harumi projects rm PROJECT_ID --yes", "do not ask")],
