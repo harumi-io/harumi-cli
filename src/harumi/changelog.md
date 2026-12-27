@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.2.0 - 2026-12-27
+
+### New
+
+- `harumi packages` lists and manages a project's kernel packages.
+- Organization commands support custom roles and multiple roles per member.
+- IDE conversation hooks can sync memories when automatic memories are enabled.
+
+### Changed
+
+- `harumi start` lets you choose the workspace when uploading a local folder, and the default `harumi.toml` includes an `[output]` section.
+- Production defaults use the canonical Harumi hostnames.
+
 ## 1.1.1 - 2026-12-08
 
 ### Fixed
