@@ -154,7 +154,7 @@ def test_signup_uses_browser_then_existing_email_login(mail, at_terminal, monkey
     result = runner.invoke(cli.app, ["login", "--signup", "--email", "ana@example.com"], input="123456\n")
 
     assert result.exit_code == 0, result.output
-    assert opened == ["https://app-gcp.harumi.io/auth/register?email=ana%40example.com"]
+    assert opened == ["https://app.harumi.io/auth/register?email=ana%40example.com"]
     assert mail.tried == ["123456"]
 
 

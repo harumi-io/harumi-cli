@@ -27,11 +27,11 @@ def isolated_harumi_home(tmp_path, monkeypatch):
 def test_default_environment_is_production():
     cfg = Config.load()
     assert cfg.environment == "production"
-    assert cfg.api_url == "https://api-gcp.harumi.io/api"
+    assert cfg.api_url == "https://api.harumi.io/api"
     # Regression: git_url must follow the same environment as api_url (they used
     # to default to mismatched prod-api / staging-git).
-    assert cfg.git_url == "https://git-gcp.harumi.io"
-    assert cfg.platform_url == "https://app-gcp.harumi.io"
+    assert cfg.git_url == "https://git.harumi.io"
+    assert cfg.platform_url == "https://app.harumi.io"
 
 
 def test_environment_precedence_env_var_over_saved(monkeypatch):

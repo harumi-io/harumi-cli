@@ -47,7 +47,7 @@ def test_a_dev_host_gets_a_token_signed_for_that_host_by_the_persons_service_acc
 
 
 def test_a_host_outside_iap_gets_nothing_and_gcloud_is_not_run(fake_gcloud):
-    for url in ("https://api-gcp.harumi.io/api", "https://git-gcp.harumi.io", "http://localhost:8000"):
+    for url in ("https://api.harumi.io/api", "https://git.harumi.io", "http://localhost:8000"):
         assert iap.headers(url) == {}
     assert fake_gcloud == []
 
@@ -77,7 +77,7 @@ def test_git_gets_the_header_through_the_environment_and_keeps_what_the_user_set
         "GIT_CONFIG_KEY_1": "http.https://git-gcp.dev.harumi.io/.extraHeader",
         "GIT_CONFIG_VALUE_1": "Proxy-Authorization: Bearer jwt-for-https://git-gcp.dev.harumi.io/*",
     }
-    assert iap.git_env("https://git-gcp.harumi.io/org/repo.git", {}) == {}
+    assert iap.git_env("https://git.harumi.io/org/repo.git", {}) == {}
 
 
 def test_api_requests_to_the_dev_api_carry_the_token_and_the_login(monkeypatch):
@@ -102,7 +102,7 @@ def test_api_requests_to_prod_have_no_iap_header():
         seen.append(request.headers)
         return httpx.Response(200, json={})
 
-    config = Config(api_url="https://api-gcp.harumi.io/api", git_url="https://git-gcp.harumi.io", platform_url="x")
+    config = Config(api_url="https://api.harumi.io/api", git_url="https://git.harumi.io", platform_url="x")
     ApiClient(config, transport=httpx.MockTransport(handler), token="tok").request("GET", "/projects")
 
     assert "Proxy-Authorization" not in seen[0]

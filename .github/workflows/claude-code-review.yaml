@@ -1,20 +1,5 @@
-# Thin caller for the org-shared review workflow. Everything mechanical (session caching and its
-# unreachable-commit fallback, AWS auth, diff pre-fetch, turn ceiling, concurrency, draft skipping)
-# lives in harumi-io/workflows. Only this repo's review focus is local.
-#
-# This used to be a 360-line standalone copy of that workflow, because harumi-cli is public and the
-# shared workflow lived in a private repo (GitHub forbids a public repo calling a private one). The
-# shared workflow is public now, so this calls it like every other repo and cannot drift from it.
-#
-# Pinned to a commit, never @main or a moving tag: this job holds `id-token: write`, and a bad or
-# hostile edit upstream would otherwise reach every repo's review pipeline at once. Tags can move,
-# so the SHA is the pin; the trailing comment names the release tag it matched when it was bumped
-# (`v1.1` is the first to carry the review-done markers the local watcher reads).
-# Bump the pin deliberately, like a dependency upgrade: resolve the SHA first, then read exactly
-# that diff, so a push upstream in between cannot slip in unreviewed:
-#   NEW=$(gh api repos/harumi-io/workflows/commits/<tag> --jq .sha)
-#   gh api repos/harumi-io/workflows/compare/<current-sha>...$NEW --jq '.files[] | .filename, .patch'
-name: Claude Code Review
+# Pin the shared reviewer to a commit; only the review criteria live here.
+name: Gemini Helium PR Review
 
 on:
   pull_request:
@@ -30,15 +15,12 @@ jobs:
       contents: read
       pull-requests: write
       id-token: write
-      # The shared workflow reads the PR's CI results, so it needs these two.
-      actions: read
-      checks: read
-    uses: harumi-io/workflows/.github/workflows/claude-code-review.yml@4b960c353a8df570d560645bf60944520f261137 # v1.2
+    uses: harumi-io/workflows/.github/workflows/claude-code-review.yml@097b6519971af35ff12935c0782ab3bc354f073a # Gemini Helium on Vertex AI
     with:
       # harumi-cli is public: the shared workflow skips fork PRs, which run with a read-only token and
       # no access to the AWS role, rather than failing on every outside contribution.
       is_public_repo: true
-      # Used on the first review of a PR (or when the session cache was evicted).
+      # Used on the first review of a PR.
       prompt_full: |
         REPO: ${{ github.repository }}
         PR NUMBER: ${{ github.event.pull_request.number }}
@@ -91,7 +73,7 @@ jobs:
         its potential impact, and a concrete recommended fix (with a code snippet where
         it helps clarify the solution).
 
-      # Used on a later push, when a session cache exists. {LAST_COMMIT} is substituted at runtime.
+      # Used on a later push, if verify-only is disabled. {LAST_COMMIT} is substituted at runtime.
       prompt_simple: |
         REPO: ${{ github.repository }}
         PR NUMBER: ${{ github.event.pull_request.number }}
