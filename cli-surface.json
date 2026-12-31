@@ -3861,7 +3861,7 @@
     },
     {
       "path": "packages add",
-      "help": "Add or update packages in `[packages]` and commit `harumi.toml`.",
+      "help": "Add catalog packages to the current selection and commit `harumi.toml`.",
       "params": [
         {
           "opts": [
@@ -3873,7 +3873,7 @@
           "required": true,
           "multiple": false,
           "default": null,
-          "help": "One or more PyPI package specs (e.g. ortools, polars>=1.0)."
+          "help": "Names from `harumi packages catalog`, without extras or version constraints."
         },
         {
           "opts": [
@@ -4301,7 +4301,7 @@
     },
     {
       "path": "packages set",
-      "help": "Replace `[packages].include` with an exact list (or `--empty`) and commit.",
+      "help": "Replace the package list with the given names (or `--empty`) and commit `harumi.toml`.",
       "params": [
         {
           "opts": [
@@ -4313,7 +4313,7 @@
           "required": false,
           "multiple": false,
           "default": null,
-          "help": "Exact list of packages to keep active."
+          "help": "Names from `harumi packages catalog`, without extras or version constraints."
         },
         {
           "opts": [
@@ -5965,7 +5965,7 @@
           "required": false,
           "multiple": false,
           "default": false,
-          "help": "Let signed-in visitors run now, override the kernel, and manage schedules."
+          "help": "Let signed-in visitors start runs and manage their own schedules. The committed harumi.toml determines the kernel."
         },
         {
           "opts": [
@@ -6374,7 +6374,7 @@
           "required": false,
           "multiple": false,
           "default": null,
-          "help": "Let signed-in visitors run now, override the kernel, and manage schedules."
+          "help": "Let signed-in visitors start runs and manage their own schedules. The committed harumi.toml determines the kernel."
         },
         {
           "opts": [
