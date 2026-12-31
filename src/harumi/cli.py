@@ -2362,6 +2362,7 @@ packages_app = _typer(
 )
 app.add_typer(packages_app, name="packages")
 
+_PACKAGE_NAMES_HELP = "Names from `harumi packages catalog`, without extras or version constraints."
 _PACKAGES_PROJECT = typer.Option(
     None,
     "--project",
@@ -2439,7 +2440,7 @@ def packages_list(
 @packages_app.command("add")
 @_handle_errors
 def packages_add(
-    package: list[str] = typer.Argument(..., help="One or more PyPI package specs (e.g. ortools, polars>=1.0)."),
+    package: list[str] = typer.Argument(..., help=_PACKAGE_NAMES_HELP),
     kernel: Optional[str] = typer.Option(None, "--kernel", "-k", help="Also set `[run].kernel` in harumi.toml."),
     branch: Optional[str] = typer.Option(None, "--branch", "-b", help="Branch to commit to (defaults to live branch)."),
     message: Optional[str] = typer.Option(None, "--message", "-m", help="Commit message."),
@@ -2448,7 +2449,7 @@ def packages_add(
     api_url: Optional[str] = _API_URL,
     org: Optional[str] = _ORG,
 ) -> None:
-    """Add or update packages in `[packages]` and commit `harumi.toml`."""
+    """Add catalog packages to the current selection and commit `harumi.toml`."""
     project_id = _resolve_project(project, api_url=api_url, org=org)
     client = _get_client(api_url=api_url, org=org)
     current = client.get_project_packages(project_id, ref=branch)
@@ -2513,7 +2514,7 @@ def packages_rm(
 @packages_app.command("set")
 @_handle_errors
 def packages_set(
-    package: Optional[list[str]] = typer.Argument(None, help="Exact list of packages to keep active."),
+    package: Optional[list[str]] = typer.Argument(None, help=_PACKAGE_NAMES_HELP),
     empty: bool = typer.Option(False, "--empty", help="Set an empty package list (isolated bare Python)."),
     kernel: Optional[str] = typer.Option(None, "--kernel", "-k", help="Also set `[run].kernel` in harumi.toml."),
     branch: Optional[str] = typer.Option(None, "--branch", "-b", help="Branch to commit to (defaults to live branch)."),
@@ -2523,7 +2524,7 @@ def packages_set(
     api_url: Optional[str] = _API_URL,
     org: Optional[str] = _ORG,
 ) -> None:
-    """Replace `[packages].include` with an exact list (or `--empty`) and commit."""
+    """Replace the package list with the given names (or `--empty`) and commit `harumi.toml`."""
     chosen = list(package or [])
     if empty and chosen:
         _fail("Pass package names OR --empty, not both.")
@@ -5801,6 +5802,10 @@ def share_get(
     _print_share_link(link)
 
 
+_RUN_CONTROL_HELP = (
+    "Let signed-in visitors start runs and manage their own schedules. "
+    "The committed harumi.toml determines the kernel."
+)
 _IO_CONTROL_OPTION = typer.Option(
     None,
     "--io-control/--no-io-control",
@@ -5827,7 +5832,7 @@ def share_add(
     chat: bool = typer.Option(False, "--chat/--no-chat", help="Let signed-in visitors ask the read-only assistant about this project."),
     run_history: bool = typer.Option(False, "--run-history/--no-run-history", help="Let visitors browse past runs, not just the latest one."),
     comparisons: bool = typer.Option(False, "--comparisons/--no-comparisons", help="Let visitors compare runs side by side. Needs --run-history."),
-    run_control: bool = typer.Option(False, "--run-control/--no-run-control", help="Let signed-in visitors run now, override the kernel, and manage schedules."),
+    run_control: bool = typer.Option(False, "--run-control/--no-run-control", help=_RUN_CONTROL_HELP),
     project: Optional[str] = typer.Option(None, "--project", "-p", help="Project id. Uses the .harumi binding if omitted; at a terminal with neither, you pick from a list."),
     api_url: Optional[str] = _API_URL,
     org: Optional[str] = _ORG,
@@ -5865,7 +5870,7 @@ def share_update(
     chat: Optional[bool] = typer.Option(None, "--chat/--no-chat", help="Let signed-in visitors ask the read-only assistant about this project."),
     run_history: Optional[bool] = typer.Option(None, "--run-history/--no-run-history", help="Let visitors browse past runs, not just the latest one."),
     comparisons: Optional[bool] = typer.Option(None, "--comparisons/--no-comparisons", help="Let visitors compare runs side by side. Needs --run-history."),
-    run_control: Optional[bool] = typer.Option(None, "--run-control/--no-run-control", help="Let signed-in visitors run now, override the kernel, and manage schedules."),
+    run_control: Optional[bool] = typer.Option(None, "--run-control/--no-run-control", help=_RUN_CONTROL_HELP),
     yes: bool = typer.Option(False, "--yes", "-y", help="Skip the confirmation when removing a password."),
     password: Optional[bool] = typer.Option(None, "--password/--no-password", help="--password sets or changes the link's password (prompted, hidden, min 8 characters); --no-password removes it. Previously unlocked viewers must re-enter it."),
     project: Optional[str] = typer.Option(None, "--project", "-p", help="Project id. Uses the .harumi binding if omitted; at a terminal with neither, you pick from a list."),
@@ -7820,9 +7825,9 @@ _EXAMPLES: dict[str, list[tuple[str, str]]] = {
     "skills add": [("harumi skills add SLUG", "SLUG is from `skills library`")],
     "packages catalog": [("harumi packages catalog", "list curated solvers and libraries"), ("harumi packages catalog --category solvers", "")],
     "packages list": [("harumi packages list", "show current kernel and active packages")],
-    "packages add": [("harumi packages add ortools polars>=1.0", "add or update packages in harumi.toml")],
+    "packages add": [("harumi packages add ortools polars", "keep other selected packages")],
     "packages rm": [("harumi packages rm geopandas", "remove a package from harumi.toml")],
-    "packages set": [("harumi packages set ortools pandas", "pin exact package list"), ("harumi packages set --empty", "bare Python environment")],
+    "packages set": [("harumi packages set ortools pandas", "replace the package list"), ("harumi packages set --empty", "bare Python environment")],
     "packages reset": [("harumi packages reset", "use default pre-installed kernel image")],
     "agent-skills install": [("harumi agent-skills install", "every agent it finds"), ("harumi agent-skills install --agent cursor", ""), ("harumi agent-skills install --dry-run", "show, do not write")],
     "profile set": [("harumi profile set --first-name Ana --last-name Silva", ""), ('harumi profile set --bio ""', "an empty value clears it")],

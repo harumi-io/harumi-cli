@@ -401,7 +401,7 @@ Manages `/projects/{id}/share-links*` — a project's public, unauthenticated da
   - `--app`: let visitors open the project's deployed Streamlit app.
   - `--chat`: read-only assistant for signed-in visitors.
   - `--run-history`: browse past runs instead of only ever the latest.
-  - `--run-control`: signed-in visitors can run now, override the kernel, and manage schedules.
+  - `--run-control`: signed-in visitors can start runs and manage their own schedules. The committed `harumi.toml` determines the kernel.
 - **`update`**: `PATCH /projects/{id}/share-links/{link_id}`. Only the flags you pass are changed; `--enable`/`--disable` toggles the link without touching its permissions.
 - **`rm`**: `DELETE /projects/{id}/share-links/{link_id}`. The old URL stops working immediately. Prompts for confirmation unless `--yes`, and the question names the link by its label so a prefix that matched the wrong one is noticed. A hard delete: there is no way to bring the link back (trashing a project removes its links for good too).
 - **`rotate`**: `POST /projects/{id}/share-links/{link_id}/rotate` — invalidates the current token and mints a new one; permission flags are unchanged. Prompts for confirmation unless `--yes`.
